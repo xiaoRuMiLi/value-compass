@@ -113,8 +113,11 @@
     return v.toFixed(digits) + (unit === "%" ? "%" : "");
   }
 
+  // 默认展示全部历史区间。此前默认只显示最近 24 期，导致早期股价（如美的
+  // 2013 年上市以来）在图上被缩放隐藏，用户反馈看不到 2023 年以前的走势。
+  // 保留滑块/滚轮，用户仍可自行缩放到近期细节。
   function zoomStart(length) {
-    return length > 24 ? Math.max(0, (1 - 24 / length) * 100) : 0;
+    return 0;
   }
 
   function sparkline(values) {
