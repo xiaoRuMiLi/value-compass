@@ -61,6 +61,9 @@ ITEM_RULES: tuple[ItemRule, ...] = (
     ItemRule("受限制存款及现金", ("受限制存款及现金", "RESTRICTED_CASH"), "assets_current", "现金及存款"),
     ItemRule("短期存款", ("短期存款", "SHORT_TERM_DEPOSIT"), "assets_current", "现金及存款", "deposit"),
     ItemRule("交易性金融资产（流动）", ("交易性金融资产(流动)",), "assets_current", "短期投资", "short_invest"),
+    # 阿里（3 月财年港股）东财口径，仅 09988 使用，不影响腾讯/A 股。经济含义已按年报
+    # 合并资产负债表核对：短期投资=定期存款/大额存单/一年内到期理财 → 短期投资类。
+    ItemRule("短期投资", ("短期投资", "004002008"), "assets_current", "短期投资", "short_invest"),
     ItemRule("指定以公允价值记账之金融资产（流动）",
              ("指定以公允价值记账之金融资产(流动)", "TRADE_FINASSET"),
              "assets_current", "短期投资", "fair_value"),
@@ -80,6 +83,12 @@ ITEM_RULES: tuple[ItemRule, ...] = (
     ItemRule("存货", ("存货", "INVENTORY"), "assets_current", "存货"),
     ItemRule("其他流动资产", ("其他流动资产", "OTHER_CURRENT_ASSET"), "assets_current", "其他"),
     # 非流动资产
+    # 阿里 004001019「其他投资」经年报核对=权益法核算的投资（2068.03 亿对上
+    # 206,803 百万元），004001018「证券投资」=股权证券及其他投资（非流动）。
+    ItemRule("其他投资（权益法核算的投资）", ("其他投资", "004001019"),
+             "assets_noncurrent", "权益法投资", "equity_method"),
+    ItemRule("证券投资（股权证券及其他投资）", ("证券投资", "004001018"),
+             "assets_noncurrent", "公允价值投资", "fair_value"),
     ItemRule("联营公司权益", ("联营公司权益", "LONG_EQUITY_INVEST"),
              "assets_noncurrent", "权益法投资", "equity_method"),
     ItemRule("合营公司权益", ("合营公司权益", "JOINT_VENTURE_INVEST"),

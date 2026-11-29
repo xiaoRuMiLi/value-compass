@@ -116,10 +116,13 @@ class BalanceBreakdownTest(unittest.TestCase):
         result = build_balance_breakdown(self.rows)
         eq = next(c for c in result["investment_classes"] if c["key"] == "equity_method")
         names = [c["name"] for c in eq["children"]]
+        # 「其他投资（权益法核算的投资）」是阿里专属别名，样本中无值仍保留子项占位，
+        # 前端会按 display_latest 过滤，不显示全空项。
         self.assertEqual(
-            names, ["联营公司权益", "合营公司权益", "于联营公司可赎回工具的投资"]
+            names, ["其他投资（权益法核算的投资）", "联营公司权益", "合营公司权益",
+                    "于联营公司可赎回工具的投资"]
         )
-        associate = eq["children"][0]
+        associate = next(c for c in eq["children"] if c["name"] == "联营公司权益")
         self.assertEqual(associate["latest"], 150)
         self.assertEqual(associate["latest_date"], "2025-12-31")
         self.assertEqual(associate["source"], "statement")
@@ -129,6 +132,23 @@ class BalanceBreakdownTest(unittest.TestCase):
         self.assertEqual(
             [c["name"] for c in deposit["children"]], ["短期存款", "中长期存款"]
         )
+
+    def test_ali_investment_aliases_classified(self) -> None:
+        """阿里三科目按年报核对的经济含义归类，且不影响既有科目。"""
+        rows = self.rows + [
+            _row("2025-12-31", "短期投资", 2350),
+            _row("2025-12-31", "证券投资", 4030),
+            _row("2025-12-31", "其他投资", 1925),
+        ]
+        result = build_balance_breakdown(rows)
+        classes = {c["key"]: c for c in result["investment_classes"]}
+        # 其他投资=权益法、证券投资=公允价值、短期投资=短期投资类
+        self.assertEqual(classes["equity_method"]["latest"], 1925 + 150)
+        self.assertEqual(classes["fair_value"]["latest"], 4030 + 240)
+        self.assertEqual(classes["short_invest"]["latest"], 2350)
+        short_child = next(c for c in classes["short_invest"]["children"] if c["name"] == "短期投资")
+        self.assertEqual(short_child["latest"], 2350)
+        self.assertEqual(short_child["source"], "statement")
 
     def test_child_latest_date_tracks_last_available_period(self) -> None:
         """子项最新值若非最新报告期，期次要如实标注，不能冒充当期。"""
