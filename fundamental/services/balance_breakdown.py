@@ -13,15 +13,99 @@ from fundamental.analysis.balance_breakdown import (
     cumulative_to_single_quarter,
 )
 from fundamental.analysis.kline_periods import align_close_at_period_end, align_kline_to_periods
+from fundamental.services.investment_note_extract import FIELD_LABELS
 from fundamental.storage import db, repository
 from fundamental.utils.symbols import parse_symbol
+
+
+def _fair_value_note_children(
+    conn: Any,
+    stock_id: int,
+    labels: list[str],
+    year_labels: list[str],
+    latest_assets: float | None,
+    current_period: str,
+    recent_annual_period: str,
+) -> list[dict[str, Any]]:
+    """读取年报附注落库的股票/理财细分，作为公允价值类的附加子项。
+
+    附注只在年报披露：values 按报告期严格对齐，季报期为 None（不跨期填充）；
+    latest 取最近一个年报值，并显式标注期次与来源，供前端与人工核对。
+    金额单位与 statement_items 一致为元，前端统一除以 1e8 展示。
+    """
+    placeholders = ",".join("?" for _ in FIELD_LABELS)
+    rows = repository.fetch_all(
+        conn,
+        "SELECT field_code, report_date, value_cny, quote, source_doc, source_path "
+        f"FROM extracted_financial_items WHERE stock_id = ? AND field_code IN ({placeholders}) "
+        "ORDER BY report_date ASC",
+        (stock_id, *FIELD_LABELS.keys()),
+    )
+    by_code: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        code = str(row["field_code"])
+        date = str(row["report_date"])[:10]
+        by_code.setdefault(code, {})[date] = dict(row)
+
+    out: list[dict[str, Any]] = []
+    for code, name in FIELD_LABELS.items():
+        by_date = by_code.get(code, {})
+        if not by_date:
+            continue
+        dates = sorted(by_date)
+        latest_date = dates[-1]
+        latest = round(float(by_date[latest_date]["value_cny"]), 2)
+        prior_date = f"{int(latest_date[:4]) - 1}-12-31"
+        prior = by_date.get(prior_date)
+        yoy = (
+            round((latest - float(prior["value_cny"])) / abs(float(prior["value_cny"])) * 100, 2)
+            if prior and prior["value_cny"]
+            else None
+        )
+        row = by_date[latest_date]
+        out.append({
+            "name": name,
+            "source": "annual_note",
+            "source_label": f"{latest_date[:4]}年报附注",
+            "period": latest_date,
+            "latest_date": latest_date,
+            "values": [
+                round(float(by_date[label]["value_cny"]), 2) if label in by_date else None
+                for label in labels
+            ],
+            "yearly_values": [
+                round(float(by_date[f"{year[:4]}-12-31"]["value_cny"]), 2)
+                if f"{year[:4]}-12-31" in by_date else None
+                for year in year_labels
+            ],
+            "latest": latest,
+            "display_latest": latest,
+            "display_date": latest_date,
+            "display_share_of_assets": (
+                round(latest / latest_assets * 100, 2) if latest_assets else None
+            ),
+            "period_group": (
+                "current" if latest_date == current_period
+                else "recent_annual" if latest_date == recent_annual_period
+                else "older"
+            ),
+            "yoy": yoy,
+            "share_of_assets": (
+                round(latest / latest_assets * 100, 2) if latest_assets else None
+            ),
+            "quote": row.get("quote"),
+            "source_doc": row.get("source_doc"),
+            "source_path": row.get("source_path"),
+            "note": "仅年报披露；季报期次无对应附注，未跨期填充",
+        })
+    return out
 
 
 def _fcf_history(conn: Any, stock_id: int, labels: list[str]) -> dict[str, Any]:
     """从抽取表取历史单季 FCF，与报告期对齐；OCF 取财务主表。"""
     fcf_rows = repository.fetch_all(
         conn,
-        "SELECT report_date, value_cny, quote, source_doc FROM extracted_financial_items "
+        "SELECT report_date, value_cny, quote, source_doc, status FROM extracted_financial_items "
         "WHERE stock_id = ? AND field_code = 'FCF_DISCLOSED' ORDER BY report_date ASC",
         (stock_id,),
     )
@@ -32,6 +116,15 @@ def _fcf_history(conn: Any, stock_id: int, labels: list[str]) -> dict[str, Any]:
         (stock_id,),
     )
     ocf_by_date = {str(r["report_date"])[:10]: r["ocf"] for r in ocf_rows}
+    # financials.ocf 可能整列为空（数据只在 statement_items）；回退到现金流量表标准科目，
+    # 否则图上"经营现金流"线会整条消失。
+    stmt_ocf = repository.fetch_all(
+        conn,
+        "SELECT report_date, item_value FROM statement_items "
+        "WHERE stock_id = ? AND statement_type = 'cashflow' AND item_code = 'NETCASH_OPERATE'",
+        (stock_id,),
+    )
+    stmt_ocf_by_date = {str(r["report_date"])[:10]: r["item_value"] for r in stmt_ocf}
 
     values = []
     ocf_values = []
@@ -40,6 +133,8 @@ def _fcf_history(conn: Any, stock_id: int, labels: list[str]) -> dict[str, Any]:
         fcf = fcf_by_date.get(label)
         values.append(round(fcf["value_cny"] / 1e8, 2) if fcf and fcf["value_cny"] is not None else None)
         ocf = ocf_by_date.get(label)
+        if ocf is None:
+            ocf = stmt_ocf_by_date.get(label)
         ocf_values.append(round(ocf / 1e8, 2) if ocf is not None else None)
         quotes.append(
             {"report_date": label, "quote": fcf["quote"], "source": fcf["source_doc"]}
@@ -48,13 +143,20 @@ def _fcf_history(conn: Any, stock_id: int, labels: list[str]) -> dict[str, Any]:
     # 主表 OCF 是年内累计口径，与单季 FCF 并列会误导；差分出单季值供季度图，
     # 同时保留累计值供年度聚合（年末累计即全年 OCF）。
     ocf_single = cumulative_to_single_quarter(labels, ocf_values)
+    derived = any(
+        r["status"] == "derived" for r in fcf_rows
+    ) if fcf_rows else False
+    source = (
+        "A 股现金流量表标准科目差分推导单季 FCF（OCF − 资本开支，单位亿元）；"
+        if derived else "港股财报原文披露单季 FCF（亿元）；"
+    ) + "OCF 为累计数差分出的单季值（亿元）"
     return {
         "labels": labels,
         "values": values,
         "ocf": ocf_single,
         "ocf_cumulative": ocf_values,
         "quotes": quotes,
-        "source": "港股财报原文披露单季 FCF（亿元）；OCF 为财报主表累计数差分出的单季值（亿元）",
+        "source": source,
         "available": any(v is not None for v in values),
     }
 
@@ -105,6 +207,23 @@ def build_balance_view(symbol: str) -> dict[str, Any]:
         ]
         currency = "HKD" if market.value == "HK" else "CNY"
         result = build_balance_breakdown(statement_rows, currency=currency)
+        # 公允价值类子项补上年报附注的股票/理财拆分（只年报有，严格按期次对齐）
+        total_assets = next(
+            (t for t in result["totals"] if t["name"] == "总资产"), {}
+        )
+        note_children = _fair_value_note_children(
+            conn, stock_id, result["labels"], result["year_labels"],
+            total_assets.get("latest"),
+            result["current_period"], result["recent_annual_period"],
+        )
+        for cls in result["investment_classes"]:
+            if cls["key"] == "fair_value":
+                cls["children"] = cls["children"] + note_children
+        result["investment_note"] = {
+            "available": bool(note_children),
+            "items": [c["name"] for c in note_children],
+            "note": "公允价值细分取自年报附注，仅年报有值并标注期次；季报不跨期填充。",
+        }
         # 历史 FCF 用拆解后的报告期对齐（与三大表同一 x 轴）
         fcf_history = _fcf_history(conn, stock_id, result["labels"])
         fcf_history["yearly"] = aggregate_fcf_yearly(
@@ -139,6 +258,36 @@ def build_balance_view(symbol: str) -> dict[str, Any]:
     finally:
         conn.close()
 
+    # 对账：各 section 明细合计 vs 财报官方小计。差额非 0 说明有科目未采集或未单列，
+    # 前端直接展示，避免靠肉眼比对发现缺口。
+    official_by_section = {
+        "assets_current": "流动资产合计",
+        "assets_noncurrent": "非流动资产合计",
+        "liabilities_current": "流动负债合计",
+        "liabilities_noncurrent": "非流动负债合计",
+        "equity": "股东权益",  # 归母权益；少数股东权益单列，不在明细 section 内
+    }
+    total_latest = {
+        t["name"]: next((v for v in reversed(t["values"]) if v is not None), None)
+        for t in result["totals"]
+    }
+    reconciliation = []
+    for key, official_name in official_by_section.items():
+        section = result["sections"].get(key, {})
+        detail = next((v for v in reversed(section.get("total") or []) if v is not None), None)
+        official = total_latest.get(official_name)
+        diff = round(detail - official, 2) if detail is not None and official is not None else None
+        reconciliation.append({
+            "section": key,
+            "name": section.get("name", key),
+            "detail": detail,
+            "official": official,
+            "diff": diff,
+            "official_name": official_name,
+            "aligned": diff is not None and abs(diff) < 1,  # 1 元容差（浮点尾差）
+        })
+    result["section_reconciliation"] = reconciliation
+
     result["symbol"] = symbol
     result["associate_evidence"] = _associate_evidence(symbol)
     result["notes"].append(
@@ -148,5 +297,10 @@ def build_balance_view(symbol: str) -> dict[str, Any]:
         result["notes"].append(
             "当前标的无可抽取的历史自由现金流：港股需归档财报原文含披露句式，"
             "A 股现金流表分项缺失时无法推导。"
+        )
+    if note_children:
+        result["notes"].append(
+            "公允价值子项含年报附注拆分（上市/非上市股权、理财及其他），"
+            "仅年报有值且标注期次，季报不跨期填充；附注口径与主表公允价值类不完全一致。"
         )
     return result

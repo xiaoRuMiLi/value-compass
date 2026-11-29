@@ -59,6 +59,27 @@ class FcfExtractionTests(unittest.TestCase):
         self.assertNotIn(376.0, values.values())
         self.assertNotIn(169.0, values.values())
 
+    def test_extracts_early_years_decimal_and_footnote(self) -> None:
+        """2014—2020 年报用了小数、脚注和「本集團的」修饰，正则必须仍能抽取。"""
+        docs = [
+            _doc("2020", "q1_report",
+                 "二零二零年第一季，本集團的自由現金流(1)為人民幣392.10億元，"
+                 "此乃經營活動所得的現金流量淨額人民幣546.61億元。"),
+            _doc("2020", "semi_report",
+                 "二零二零年第二季，本集團的自由現金流為人民幣284.51億元。"),
+            _doc("2020", "q3_report",
+                 "二零二零年第三季，本集團的自由現金流為人民幣281.27億元。"),
+            _doc("2020", "annual_report",
+                 "二零二零年第四季，本集團的自由現金流為人民幣277億元。"),
+        ]
+        with mock.patch.object(hk, "_load_report_texts", return_value=docs):
+            result = hk.extract_fcf_ttm("00700.HK", all_quarters=True)
+        values = {q["report_date"]: q["fcf_yi"] for q in result["quarters"]}
+        self.assertEqual(values.get("2020-03-31"), 392.1)
+        self.assertEqual(values.get("2020-06-30"), 284.51)
+        self.assertEqual(values.get("2020-09-30"), 281.27)
+        self.assertEqual(values.get("2020-12-31"), 277.0)
+
     def test_no_text_returns_unavailable(self) -> None:
         with mock.patch.object(hk, "_load_report_texts", return_value=[]):
             result = hk.extract_fcf_ttm("00700.HK")

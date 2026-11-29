@@ -17,6 +17,42 @@ def _row(date: str, name: str, value: float, stmt: str = "balance") -> dict:
     return {"report_date": date, "item_name": name, "item_value": value, "statement_type": stmt}
 
 
+class AShareAliasTest(unittest.TestCase):
+    """A 股科目名与港股不同，靠标准码兜底；防止商誉等科目再次被判为空。"""
+
+    def test_a_share_aliases_resolve(self) -> None:
+        rows = [
+            _row("2025-12-31", "资产总计", 1000),
+            _row("2025-12-31", "商誉", 5),
+            _row("2025-12-31", "合同负债", 80),
+            _row("2025-12-31", "一年内到期的非流动负债", 12),
+            _row("2025-12-31", "资本公积", 26),
+            _row("2025-12-31", "盈余公积", 42),
+            _row("2025-12-31", "未分配利润", 70),
+            _row("2025-12-31", "预付款项", 3),
+        ]
+        result = build_balance_breakdown(rows)
+        items = {i["name"]: i for s in result["sections"].values() for i in s["items"]}
+        for name, expected in [
+            ("商誉", 5), ("合同负债", 80), ("一年内到期的非流动负债", 12),
+            ("股本溢价", 26), ("储备", 42), ("保留溢利", 70),
+        ]:
+            self.assertIsNotNone(items[name]["latest"], f"{name} 不应为空")
+            self.assertAlmostEqual(items[name]["latest"], expected)
+        # 预付款项归入流动资产而非非流动资产
+        self.assertIn("预付款项", [i["name"] for i in result["sections"]["assets_current"]["items"]])
+        self.assertNotIn("预付款项", [i["name"] for i in result["sections"]["assets_noncurrent"]["items"]])
+
+    def test_standard_code_only_alias(self) -> None:
+        """只有标准码（无中文名）时也能命中，验证 code 索引生效。"""
+        rows = [_row("2025-12-31", "GOODWILL", 7)]
+        result = build_balance_breakdown(rows)
+        goodwill = next(
+            i for s in result["sections"].values() for i in s["items"] if i["name"] == "商誉"
+        )
+        self.assertEqual(goodwill["latest"], 7)
+
+
 class BalanceBreakdownTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rows = [
@@ -74,6 +110,67 @@ class BalanceBreakdownTest(unittest.TestCase):
             i for i in result["sections"]["liabilities_current"]["items"] if i["latest"] is None
         ]
         self.assertTrue(len(missing) > 0)  # 前端据此提示"财报未单列"
+
+    def test_investment_children_from_statement_items(self) -> None:
+        """类别下挂主表独立科目子项，每项带自己的期次与来源。"""
+        result = build_balance_breakdown(self.rows)
+        eq = next(c for c in result["investment_classes"] if c["key"] == "equity_method")
+        names = [c["name"] for c in eq["children"]]
+        self.assertEqual(
+            names, ["联营公司权益", "合营公司权益", "于联营公司可赎回工具的投资"]
+        )
+        associate = eq["children"][0]
+        self.assertEqual(associate["latest"], 150)
+        self.assertEqual(associate["latest_date"], "2025-12-31")
+        self.assertEqual(associate["source"], "statement")
+        self.assertEqual(associate["source_label"], "财报主表科目")
+
+        deposit = next(c for c in result["investment_classes"] if c["key"] == "deposit")
+        self.assertEqual(
+            [c["name"] for c in deposit["children"]], ["短期存款", "中长期存款"]
+        )
+
+    def test_child_latest_date_tracks_last_available_period(self) -> None:
+        """子项最新值若非最新报告期，期次要如实标注，不能冒充当期。"""
+        rows = list(self.rows) + [
+            _row("2024-12-31", "合营公司权益", 80),  # 2025 年报未单列合营
+        ]
+        result = build_balance_breakdown(rows)
+        eq = next(c for c in result["investment_classes"] if c["key"] == "equity_method")
+        joint = next(c for c in eq["children"] if c["name"] == "合营公司权益")
+        self.assertEqual(joint["latest"], 80)
+        self.assertEqual(joint["latest_date"], "2024-12-31")
+
+    def test_display_value_current_then_recent_annual_only(self) -> None:
+        """展示值当期优先；当期无值只退到最近年报，更早数据不进展示。"""
+        result = build_balance_breakdown(self.rows)
+        self.assertEqual(result["current_period"], "2025-12-31")
+        self.assertEqual(result["recent_annual_period"], "2025-12-31")
+        eq = next(c for c in result["investment_classes"] if c["key"] == "equity_method")
+        associate = next(c for c in eq["children"] if c["name"] == "联营公司权益")
+        self.assertEqual(associate["period_group"], "current")
+        self.assertEqual(associate["display_latest"], 150)
+        self.assertEqual(associate["display_date"], "2025-12-31")
+        self.assertEqual(associate["display_share_of_assets"], 12.5)
+        joint = next(c for c in eq["children"] if c["name"] == "合营公司权益")
+        self.assertEqual(joint["period_group"], "older")
+        self.assertIsNone(joint["display_latest"])
+
+    def test_recent_annual_fallback_when_current_is_quarter(self) -> None:
+        """当期是季报且该科目未披露时，才补最近一期年报，并标注期次。"""
+        rows = [
+            _row("2025-12-31", "总资产", 1000),
+            _row("2026-09-30", "总资产", 1100),
+            _row("2025-12-31", "合营公司权益", 80),  # 2026Q3 未单列
+        ]
+        result = build_balance_breakdown(rows)
+        self.assertEqual(result["current_period"], "2026-09-30")
+        self.assertEqual(result["recent_annual_period"], "2025-12-31")
+        eq = next(c for c in result["investment_classes"] if c["key"] == "equity_method")
+        joint = next(c for c in eq["children"] if c["name"] == "合营公司权益")
+        self.assertEqual(joint["period_group"], "recent_annual")
+        self.assertEqual(joint["display_latest"], 80)
+        self.assertEqual(joint["display_date"], "2025-12-31")
 
     def test_yearly_series_exposed_for_detail_modal(self) -> None:
         result = build_balance_breakdown(self.rows)

@@ -161,3 +161,64 @@ def list_metric_explanations(conn: sqlite3.Connection, symbol: str) -> list[dict
             }
         )
     return result
+
+
+# ===== 当期财报要点库（指标解释页按需全读后落库，供后续复用） =====
+
+
+def save_report_digest(
+    conn: sqlite3.Connection,
+    *,
+    symbol: str,
+    period: str,
+    focus_key: str,
+    doc_fingerprint: str,
+    version: int,
+    payload: dict[str, Any],
+    summary: str,
+    segment_count: int,
+    failed_segments: int,
+    generated_at: str,
+) -> None:
+    """整行覆盖写入；唯一键为 (symbol, period, focus_key)。"""
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO report_digest
+          (symbol, period, focus_key, doc_fingerprint, version, summary, payload,
+           segment_count, failed_segments, generated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            symbol, period, focus_key, doc_fingerprint, version, summary,
+            json.dumps(payload, ensure_ascii=False), segment_count, failed_segments,
+            generated_at,
+        ),
+    )
+
+
+def get_report_digest(
+    conn: sqlite3.Connection, symbol: str, period: str, focus_key: str
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        """
+        SELECT doc_fingerprint, version, payload, segment_count, failed_segments, generated_at
+        FROM report_digest WHERE symbol = ? AND period = ? AND focus_key = ?
+        """,
+        (symbol, period, focus_key),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row["payload"])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "doc_fingerprint": row["doc_fingerprint"],
+        "version": row["version"],
+        "payload": payload,
+        "segment_count": row["segment_count"],
+        "failed_segments": row["failed_segments"],
+        "generated_at": row["generated_at"],
+    }

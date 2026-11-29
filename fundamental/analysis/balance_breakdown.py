@@ -8,7 +8,9 @@ LLM 只在上游写描述文字，绝不碰数字。
    004001013 与 LONG_EQUITY_INVEST），因此用「展示项 + 别名」去重：每个报告期
    从别名中取第一个非空值，避免重复加总。
 2. 汇总项（总资产/总负债等）单独取，不作为明细项展示。
-3. 投资资产按计量方式归类（权益法/公允价值/短期投资/存款理财/其他），供专章聚合。
+3. 投资资产按计量方式归类（权益法/公允价值/短期投资/存款理财/其他），供专章聚合；
+   每个类别附 children 子项，子项直接取主表独立科目（如联营/合营/短期存款），
+   并标注该子项最新有值的报告期与来源，避免把不同期次的数字混在一行。
 """
 
 from __future__ import annotations
@@ -26,6 +28,11 @@ class ItemRule:
     section: str
     subgroup: str
     invest_class: str | None = None
+    # 汇总符号：库存股是权益的抵减项，求和时取负；其余科目为 +1。
+    sign: int = 1
+    # 仅港股展示：A 股该科目被并入其他合计项（如应付股利含在「其他应付款合计」内），
+    # 单独列示会重复计数。
+    hk_only: bool = False
 
 
 # 汇总项：只用于总览与占比分母，不进明细列表
@@ -43,6 +50,11 @@ TOTAL_RULES: tuple[ItemRule, ...] = (
 
 # 明细项：section 取 assets_current / assets_noncurrent / liabilities_current /
 # liabilities_noncurrent / equity；invest_class 仅投资资产相关项填写。
+#
+# 港股/A 股兼容：names 同时收录港股中文别名、A 股中文别名与标准码。
+# _value_index 按 item_name + item_code 双登记，_rule_series 按 names 顺序取首个有值者。
+# 同一经济科目在两地常不同名（港股「保留溢利」/A 股「未分配利润」、
+# 港股「股本溢价」/A 股「资本公积」等），必须靠标准码兜底，不能只靠中文名。
 ITEM_RULES: tuple[ItemRule, ...] = (
     # 流动资产
     ItemRule("现金及等价物", ("现金及等价物", "MONETARYFUNDS"), "assets_current", "现金及存款"),
@@ -58,10 +70,15 @@ ITEM_RULES: tuple[ItemRule, ...] = (
     ItemRule("持有至到期投资（流动）", ("持有至到期投资(流动)",), "assets_current", "短期投资", "fair_value"),
     ItemRule("衍生金融工具（流动）", ("衍生金融工具-资产(流动)",), "assets_current", "短期投资", "fair_value"),
     ItemRule("持作出售的资产（流动）", ("持作出售的资产(流动)",), "assets_current", "短期投资", None),
+    ItemRule("应收票据", ("应收票据", "NOTE_RECE"), "assets_current", "应收款项"),
     ItemRule("应收账款", ("应收帐款", "应收账款", "ACCOUNTS_RECE"), "assets_current", "应收款项"),
+    ItemRule("应收款项融资", ("应收款项融资", "FINANCE_RECE"), "assets_current", "应收款项"),
+    ItemRule("其他应收款", ("其他应收款", "TOTAL_OTHER_RECE"), "assets_current", "应收款项"),
     ItemRule("预付款按金及其他应收款", ("预付款按金及其他应收款",), "assets_current", "应收款项"),
+    ItemRule("预付款项", ("预付款项", "PREPAYMENT"), "assets_current", "应收款项"),
     ItemRule("应收关联方款项", ("应收关联方款项",), "assets_current", "应收款项"),
     ItemRule("存货", ("存货", "INVENTORY"), "assets_current", "存货"),
+    ItemRule("其他流动资产", ("其他流动资产", "OTHER_CURRENT_ASSET"), "assets_current", "其他"),
     # 非流动资产
     ItemRule("联营公司权益", ("联营公司权益", "LONG_EQUITY_INVEST"),
              "assets_noncurrent", "权益法投资", "equity_method"),
@@ -75,7 +92,7 @@ ITEM_RULES: tuple[ItemRule, ...] = (
     ItemRule("可供出售投资", ("可供出售投资",), "assets_noncurrent", "公允价值投资", "fair_value"),
     ItemRule("持有至到期投资", ("持有至到期投资",), "assets_noncurrent", "公允价值投资", "fair_value"),
     ItemRule("其他金融资产（非流动）",
-             ("其他金融资产(非流动)", "OTHER_NONCURRENT_FINASSET"),
+             ("其他金融资产(非流动)", "OTHER_NONCURRENT_FINASSET_HK"),
              "assets_noncurrent", "公允价值投资", "fair_value"),
     ItemRule("中长期存款", ("中长期存款", "TERM_DEPOSIT"),
              "assets_noncurrent", "存款理财", "deposit"),
@@ -86,21 +103,41 @@ ITEM_RULES: tuple[ItemRule, ...] = (
     ItemRule("在建工程", ("在建工程", "CIP"), "assets_noncurrent", "固定资产及投资物业"),
     ItemRule("土地使用权", ("土地使用权",), "assets_noncurrent", "固定资产及投资物业"),
     ItemRule("无形资产", ("无形资产", "INTANGIBLE_ASSET"), "assets_noncurrent", "无形资产及其他"),
-    ItemRule("递延税项资产", ("递延税项资产",), "assets_noncurrent", "无形资产及其他"),
-    ItemRule("预付款项", ("预付款项",), "assets_noncurrent", "无形资产及其他"),
-    ItemRule("其他非流动资产", ("其他非流动资产", "非流动资产其他项目"),
+    ItemRule("商誉", ("商誉", "GOODWILL"), "assets_noncurrent", "无形资产及其他"),
+    ItemRule("使用权资产", ("使用权资产", "USERIGHT_ASSET"), "assets_noncurrent", "无形资产及其他"),
+    ItemRule("长期待摊费用", ("长期待摊费用", "LONG_PREPAID_EXPENSE"), "assets_noncurrent", "无形资产及其他"),
+    ItemRule("递延税项资产", ("递延税项资产", "递延所得税资产", "DEFER_TAX_ASSET"),
+             "assets_noncurrent", "无形资产及其他"),
+    ItemRule("其他非流动金融资产", ("其他非流动金融资产", "OTHER_NONCURRENT_FINASSET"),
+             "assets_noncurrent", "公允价值投资", "fair_value"),
+    ItemRule("其他非流动资产", ("其他非流动资产", "其他非流动资产合计", "非流动资产其他项目",
+                            "OTHER_NONCURRENT_ASSET", "OTHER_NONCURRENT_ASSETS"),
              "assets_noncurrent", "无形资产及其他"),
     # 流动负债
     ItemRule("应付账款", ("应付帐款", "应付账款", "ACCOUNTS_PAYABLE"), "liabilities_current", "经营负债"),
-    ItemRule("应付票据", ("应付票据", "SHORT_BOND_PAYABLE"), "liabilities_current", "有息负债", "interest_bearing"),
-    ItemRule("短期贷款", ("短期贷款", "SHORT_LOAN"), "liabilities_current", "有息负债", "interest_bearing"),
+    # 港股「应付票据」对应 SHORT_BOND_PAYABLE；A 股拆成应付票据(NOTES_PAYABLE)与短期应付债券，
+    # 两者经济含义不同，分别展示，不再混为一条。
+    ItemRule("应付票据", ("应付票据", "NOTE_PAYABLE", "SHORT_BOND_PAYABLE"),
+             "liabilities_current", "经营负债"),
+    ItemRule("短期应付债券", ("短期应付债券",), "liabilities_current", "有息负债", "interest_bearing"),
+    ItemRule("短期贷款", ("短期贷款", "短期借款", "SHORT_LOAN"), "liabilities_current", "有息负债", "interest_bearing"),
     ItemRule("融资租赁负债（流动）", ("融资租赁负债(流动)", "SHORT_LEASE_LIAB"),
              "liabilities_current", "有息负债", "interest_bearing"),
+    ItemRule("合同负债", ("合同负债", "CONTRACT_LIAB"), "liabilities_current", "经营负债"),
+    ItemRule("预收款项", ("预收款项", "ADVANCE_RECEIVABLES"), "liabilities_current", "经营负债"),
+    ItemRule("应付职工薪酬", ("应付职工薪酬", "STAFF_SALARY_PAYABLE"), "liabilities_current", "经营负债"),
+    ItemRule("应交税费", ("应交税费", "TAX_PAYABLE"), "liabilities_current", "经营负债"),
+    ItemRule("一年内到期的非流动负债", ("一年内到期的非流动负债", "NONCURRENT_LIAB_1YEAR"),
+             "liabilities_current", "有息负债", "interest_bearing"),
     ItemRule("应付税项", ("应付税项",), "liabilities_current", "经营负债"),
-    ItemRule("应付股利", ("应付股利",), "liabilities_current", "经营负债"),
+    # A 股「其他应付款合计」已含应付股利，独立列示会重复计数，故仅港股展示。
+    ItemRule("应付股利", ("应付股利", "DIVIDEND_PAYABLE"), "liabilities_current", "经营负债",
+             hk_only=True),
     ItemRule("递延收入（流动）", ("递延收入(流动)",), "liabilities_current", "经营负债"),
-    ItemRule("其他应付款及应计费用", ("其他应付款及应计费用",), "liabilities_current", "经营负债"),
-    ItemRule("其他金融负债（流动）", ("其他金融负债(流动)",), "liabilities_current", "经营负债"),
+    ItemRule("其他应付款及应计费用", ("其他应付款及应计费用", "其他应付款", "OTHER_PAYABLE"),
+             "liabilities_current", "经营负债"),
+    ItemRule("其他流动负债", ("其他流动负债", "OTHER_CURRENT_LIAB"),
+             "liabilities_current", "经营负债"),
     # 非流动负债
     ItemRule("长期贷款", ("长期贷款", "LONG_LOAN"), "liabilities_noncurrent", "有息负债", "interest_bearing"),
     ItemRule("应付票据（非流动）", ("应付票据(非流动)", "BOND_PAYABLE"),
@@ -108,15 +145,18 @@ ITEM_RULES: tuple[ItemRule, ...] = (
     ItemRule("融资租赁负债（非流动）", ("融资租赁负债(非流动)", "LEASE_LIAB"),
              "liabilities_noncurrent", "有息负债", "interest_bearing"),
     ItemRule("长期应付款", ("长期应付款",), "liabilities_noncurrent", "经营负债"),
-    ItemRule("递延收入（非流动）", ("递延收入(非流动)",), "liabilities_noncurrent", "经营负债"),
-    ItemRule("递延税项负债", ("递延税项负债",), "liabilities_noncurrent", "经营负债"),
+    ItemRule("递延收入（非流动）", ("递延收益", "递延收入(非流动)", "DEFER_INCOME"),
+             "liabilities_noncurrent", "经营负债"),
+    ItemRule("递延税项负债", ("递延税项负债", "递延所得税负债", "DEFER_TAX_LIAB"),
+             "liabilities_noncurrent", "经营负债"),
     ItemRule("其他金融负债（非流动）", ("其他金融负债(非流动)",), "liabilities_noncurrent", "经营负债"),
-    # 权益
+    # 权益：A 股「资本公积/盈余公积/未分配利润」与港股「股本溢价/储备/保留溢利」按标准码归一。
     ItemRule("股本", ("股本", "SHARE_CAPITAL"), "equity", "投入资本"),
-    ItemRule("股本溢价", ("股本溢价",), "equity", "投入资本"),
-    ItemRule("库存股", ("库存股",), "equity", "投入资本"),
-    ItemRule("储备", ("储备", "其他储备"), "equity", "储备"),
-    ItemRule("保留溢利", ("保留溢利(累计亏损)", "保留溢利"), "equity", "储备"),
+    ItemRule("股本溢价", ("股本溢价", "资本公积", "CAPITAL_RESERVE"), "equity", "投入资本"),
+    ItemRule("库存股", ("库存股", "TREASURY_SHARES"), "equity", "投入资本", sign=-1),
+    ItemRule("储备", ("储备", "其他储备", "盈余公积", "SURPLUS_RESERVE"), "equity", "储备"),
+    ItemRule("保留溢利", ("保留溢利(累计亏损)", "保留溢利", "未分配利润", "UNASSIGN_RPOFIT"),
+             "equity", "储备"),
 )
 
 SECTION_NAMES = {
@@ -147,15 +187,23 @@ def _number(value: Any) -> float | None:
 
 
 def _value_index(rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
-    """按科目名 -> {报告期: 数值} 建索引；同报告期后写覆盖先写。"""
+    """按科目名 + 标准码 -> {报告期: 数值} 建索引；同报告期后写覆盖先写。
+
+    A 股与港股的汇总科目中文名不同（如「资产总计」vs「总资产」），但 item_code
+    均为 TOTAL_ASSETS 等标准码。规则别名里写了标准码，索引也必须登记 code，
+    否则 code 别名形同虚设，A 股汇总项会整列为空。
+    """
     index: dict[str, dict[str, float]] = {}
     for row in rows:
         name = str(row.get("item_name") or "")
+        code = str(row.get("item_code") or "")
         date = str(row.get("report_date") or "")[:10]
         value = _number(row.get("item_value"))
         if not name or len(date) < 10 or value is None:
             continue
         index.setdefault(name, {})[date] = value
+        if code and code != name:
+            index.setdefault(code, {})[date] = value
     return index
 
 
@@ -219,6 +267,7 @@ def build_balance_breakdown(
     associate_details: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """把三大表原始科目行拆解为可展示结构；纯计算，不读库、不调 LLM。"""
+    is_hk = currency == "HKD"
     balance_rows = [
         row for row in statement_rows if str(row.get("statement_type")) == "balance"
     ]
@@ -228,6 +277,10 @@ def build_balance_breakdown(
     for by_date in index.values():
         dates.update(by_date)
     labels = sorted(dates)
+    # 展示口径：当期 = 最新报告期；补数只退到最近一期年报，更早期次不进明细。
+    current_period = labels[-1] if labels else ""
+    annual_periods = [label for label in labels if str(label)[5:] == "12-31"]
+    recent_annual_period = annual_periods[-1] if annual_periods else ""
 
     year_labels = yearly_labels_from(labels)
     totals: dict[str, list[float | None]] = {}
@@ -239,10 +292,34 @@ def build_balance_breakdown(
 
     def item_payload(rule: ItemRule) -> dict[str, Any]:
         series = _rule_series(rule, index, labels)
-        latest = next((v for v in reversed(series) if v is not None), None)
+        latest_index = next(
+            (i for i in range(len(series) - 1, -1, -1) if series[i] is not None), None
+        )
+        latest = series[latest_index] if latest_index is not None else None
         share = (
             round(latest / latest_assets * 100, 2)
             if latest is not None and latest_assets
+            else None
+        )
+        # 当期优先；当期无值才退到最近年报；更早数据保留在 values 里但不作展示值。
+        current_value = series[-1] if series else None
+        annual_value = (
+            series[labels.index(recent_annual_period)]
+            if recent_annual_period in labels else None
+        )
+        if current_value is not None:
+            group = "current"
+            display_latest, display_date = current_value, current_period
+        elif annual_value is not None:
+            group = "recent_annual"
+            display_latest, display_date = annual_value, recent_annual_period
+        else:
+            group = "older"
+            display_latest = latest
+            display_date = labels[latest_index] if latest_index is not None else None
+        display_share = (
+            round(display_latest / latest_assets * 100, 2)
+            if display_latest is not None and latest_assets
             else None
         )
         return {
@@ -252,17 +329,35 @@ def build_balance_breakdown(
             "values": series,
             "yearly_values": aggregate_item_yearly(labels, series, year_labels),
             "latest": latest,
+            "latest_date": labels[latest_index] if latest_index is not None else None,
+            "display_latest": display_latest,
+            "display_date": display_date,
+            "display_share_of_assets": display_share,
+            "period_group": group,
             "yoy": _yoy(series, labels),
             "share_of_assets": share,
+            "source": "statement",
+            "source_label": "财报主表科目",
+            "sign": rule.sign,
         }
 
     sections: dict[str, Any] = {}
+    item_payloads: dict[str, dict[str, Any]] = {}
     for section_key, section_name in SECTION_NAMES.items():
-        items = [item_payload(rule) for rule in ITEM_RULES if rule.section == section_key]
+        items: list[dict[str, Any]] = []
+        for rule in ITEM_RULES:
+            if rule.section != section_key or (rule.hk_only and not is_hk):
+                continue
+            payload = item_payload(rule)
+            item_payloads[rule.display] = payload
+            items.append(payload)
         # 有数据的项排前面，全空的项保留但标出来（前端提示"财报未单列"）
         items.sort(key=lambda it: (it["latest"] is None, -(it["latest"] or 0)))
         section_sum = [
-            sum(v for v in (item["values"][i] for item in items) if v is not None) or None
+            sum(
+                item["values"][i] * item["sign"]
+                for item in items if item["values"][i] is not None
+            ) or None
             for i in range(len(labels))
         ]
         sections[section_key] = {
@@ -271,25 +366,32 @@ def build_balance_breakdown(
             "items": items,
         }
 
-    # 投资资产按计量方式聚合（各展示项 values 相加，缺失按 0 计但保留期数）
+    # 投资资产按计量方式聚合：各展示项相加，但整组缺失时留 None 而非求和成 0（假 0）。
     invest_classes: list[dict[str, Any]] = []
     for class_key, class_name in INVEST_CLASS_NAMES.items():
-        members = [rule for rule in ITEM_RULES if rule.invest_class == class_key]
+        members = [
+            rule for rule in ITEM_RULES
+            if rule.invest_class == class_key and not (rule.hk_only and not is_hk)
+        ]
         if not members:
             continue
-        series = [
-            sum(
-                v for v in (_rule_series(rule, index, labels)[i] for rule in members)
-                if v is not None
-            )
-            for i in range(len(labels))
-        ]
+        member_series = [_rule_series(rule, index, labels) for rule in members]
+        series: list[float | None] = []
+        for i in range(len(labels)):
+            present = [s[i] for s in member_series if s[i] is not None]
+            series.append(sum(present) if present else None)
         latest = next((v for v in reversed(series) if v is not None), None)
         invest_classes.append(
             {
                 "key": class_key,
                 "name": class_name,
                 "members": [rule.display for rule in members],
+                # 结构化子项：直接取主表独立科目，每项带自己的 latest_date / source
+                "children": [
+                    item_payloads[rule.display]
+                    for rule in members
+                    if rule.display in item_payloads
+                ],
                 "values": series,
                 "latest": latest,
                 "share_of_assets": (
@@ -312,6 +414,8 @@ def build_balance_breakdown(
     return {
         "labels": labels,
         "year_labels": year_labels,
+        "current_period": current_period,
+        "recent_annual_period": recent_annual_period,
         "currency": currency,
         "totals": [
             {

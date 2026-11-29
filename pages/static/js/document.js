@@ -333,14 +333,21 @@
     host.style.width = viewport.width + "px";
     host.style.height = viewport.height + "px";
     const onPage = state.pdfMatches.filter((m) => m.page === state.pdfPage);
+    // 后端 locate_in_pdf 返回 PyMuPDF 矩形（左上角原点，y 向下），
+    // 页面图也是 MuPDF 按左上原点渲染的，两者坐标系一致。
+    // 不能再走 viewport.convertToViewportRectangle()——那套期望 PDF 原生左下原点，会把 y 上下翻转。
+    const scale = state.pdfScale;
     onPage.forEach((match, i) => {
-      const boxRect = viewport.convertToViewportRectangle(match.rect);
+      const x0 = Math.min(match.rect[0], match.rect[2]) * scale;
+      const y0 = Math.min(match.rect[1], match.rect[3]) * scale;
+      const x1 = Math.max(match.rect[0], match.rect[2]) * scale;
+      const y1 = Math.max(match.rect[1], match.rect[3]) * scale;
       const box = document.createElement("div");
       box.className = "pdf-hl" + (i === state.pdfMatchIndex ? " pdf-hl-active" : "");
-      box.style.left = Math.min(boxRect[0], boxRect[2]) + "px";
-      box.style.top = Math.min(boxRect[1], boxRect[3]) + "px";
-      box.style.width = Math.abs(boxRect[2] - boxRect[0]) + "px";
-      box.style.height = Math.abs(boxRect[3] - boxRect[1]) + "px";
+      box.style.left = x0 + "px";
+      box.style.top = y0 + "px";
+      box.style.width = (x1 - x0) + "px";
+      box.style.height = (y1 - y0) + "px";
       box.title = match.snippet || "";
       host.appendChild(box);
     });
@@ -348,7 +355,9 @@
       const active = host.querySelector(".pdf-hl-active") || host.firstChild;
       if (active) {
         const wrap = $("pdfPages");
-        wrap.scrollTop = Math.max(0, active.offsetTop + $("pdfPageWrap").offsetTop - wrap.clientHeight / 3);
+        // 用视口坐标差算相对滚动量，避免依赖 offsetParent 链（滚动容器本身无定位）。
+        const delta = active.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
+        wrap.scrollTop = Math.max(0, wrap.scrollTop + delta - wrap.clientHeight / 3);
       }
     }
   }
@@ -368,8 +377,12 @@
   async function renderPdfPage(pageNum) {
     const pdf = await openPdf();
     const target = Math.max(1, Math.min(pageNum || 1, pdf.numPages));
+    const changedPage = target !== state.pdfPage;
     const seq = ++state.pdfRenderSeq;
     state.pdfPage = target;
+    // 换页时先把容器复位到新页顶部，避免沿用上一页的滚动位置导致落点错位。
+    // 同页缩放/重渲染不复位，保留用户当前阅读位置。
+    if (changedPage) $("pdfPages").scrollTop = 0;
     const page = await pdf.getPage(target);
     if (state.pdfFitMode !== "manual") state.pdfScale = await fitScaleFor(page);
     const viewport = page.getViewport({ scale: state.pdfScale });
@@ -668,7 +681,19 @@
     loadDoc();
   } else {
     $("backReview").href = `/review?symbol=${encodeURIComponent(symbol)}`;
-    docsPromise.then(renderPicker).catch((err) => {
+    docsPromise.then((docs) => {
+      // 从指标解释/体检页带 period 过来时，自动选中对应报告期，保留定位参数。
+      const period = params.get("period") || "";
+      const pick = period && window.VC && typeof window.VC.findReportDoc === "function"
+        ? window.VC.findReportDoc(docs, period) : null;
+      if (pick) {
+        const target = new URLSearchParams(location.search);
+        target.set("doc", String(pick.id));
+        location.href = `/document?${target.toString()}`;
+        return;
+      }
+      renderPicker(docs);
+    }).catch((err) => {
       $("docPicker").textContent = `财报清单加载失败：${err.message}`;
     });
     $("pickerPanel").hidden = false;

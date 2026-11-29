@@ -153,6 +153,24 @@
   border-top: 0;
 }
 
+/* 科目明细 vs 官方小计对账条 */
+.fx-recon {
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 4px 8px;
+  margin: 2px 0 8px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.fx-recon-ok {
+  color: #047857;
+  background: #ecfdf5;
+}
+.fx-recon-gap {
+  color: #b45309;
+  background: #fffbeb;
+}
+
 .fx-ratio-name {
   color: #475569;
   overflow: hidden;
@@ -164,6 +182,25 @@
   height: 26px;
   width: 100%;
   display: block;
+}
+
+/* 迷你走势行的周期标注：折线 + 起止跨度，悬浮看完整报告期 */
+.fx-spark-holder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fx-spark-holder svg.fx-ratio-spark {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fx-spark-range {
+  flex: 0 0 auto;
+  color: #94a3b8;
+  font-size: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .fx-ratio-value {
@@ -228,6 +265,28 @@
   margin: 20px 0 10px;
 }
 
+/* 投资资产两级明细：当期 / 最近年报补数分组 + 类别行 + 子项 */
+#investTable tr.fx-invest-subhead td {
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+}
+#investTable tr.fx-invest-group td {
+  font-weight: 600;
+  color: #1e293b;
+  background: #f8fafc;
+}
+#investTable tr.fx-invest-child td {
+  color: #64748b;
+  font-size: 12px;
+  padding-left: 22px;
+}
+#investTable tr.fx-invest-child.fx-invest-note td {
+  color: #0369a1;
+}
+
 .fx-balance-sections {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -259,6 +318,35 @@
   color: #94a3b8;
   margin-bottom: 4px;
 }
+
+/* 原文摘录 → 财报阅读器，与体检页「阅」按钮保持同一视觉语义 */
+.fx-read-btn {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 1.6;
+  color: #1d4ed8;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 3px;
+  text-decoration: none;
+  vertical-align: baseline;
+}
+.fx-read-btn:hover { background: #e0e7ff; }
+
+.fx-report-link {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: #1d4ed8;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 4px;
+  text-decoration: none;
+}
+.fx-report-link:hover { background: #e0e7ff; }
 
 .fx-evidence-text {
   font-size: 12px;
@@ -409,3 +497,42 @@
 }
 
 .fx-evidence-item { margin-top: 8px; }
+
+/* 主要指标明细：横向表（表头=报告期，数据行=指标数值），减少纵向占用 */
+#statementTable table.fx-statement-wide th:not(:first-child),
+#statementTable table.fx-statement-wide td:not(:first-child) {
+  min-width: 82px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#statementTable table.fx-statement-wide thead th {
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  background: #f8fafc;
+}
+
+#statementTable table.fx-statement-wide thead th:first-child {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+}
+
+#statementTable table.fx-statement-wide tbody td:first-child {
+  color: #94a3b8;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 利润表：两个饼图并排，窄屏自动折行 */
+.fx-pie-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .fx-pie-grid { grid-template-columns: 1fr; }
+}

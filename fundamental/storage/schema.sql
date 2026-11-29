@@ -511,3 +511,22 @@ CREATE TABLE metric_explanation_cache (
 );
 CREATE INDEX idx_metric_expl_cache_symbol
   ON metric_explanation_cache(symbol, scope, stmt_type);
+
+-- 当期财报要点库：指标解释页按需全读财报后落库，后续按 (标的,期次,科目) 复用，
+-- 不依赖体检页是否运行过。doc_fingerprint 覆盖原文路径与内容指纹，原文更新即失效重读。
+CREATE TABLE IF NOT EXISTS report_digest (
+  id INTEGER PRIMARY KEY,
+  symbol TEXT NOT NULL,
+  period TEXT NOT NULL,
+  focus_key TEXT NOT NULL,
+  doc_fingerprint TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL,
+  segment_count INTEGER NOT NULL DEFAULT 0,
+  failed_segments INTEGER NOT NULL DEFAULT 0,
+  generated_at TEXT NOT NULL,
+  UNIQUE(symbol, period, focus_key)
+);
+CREATE INDEX IF NOT EXISTS idx_report_digest_lookup
+  ON report_digest(symbol, period);

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass · 财务全景</title>
   <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
-  <link rel="stylesheet" href="/static/css/financials.css?v=20261127l">
+  <link rel="stylesheet" href="/static/css/financials.css?v=20261129k">
   <script src="/static/js/api.js?v=20261125j"></script>
   <script src="/static/js/common.js?v=20261125j"></script>
   <script src="/static/js/nav.js?v=20261125f" defer></script>
@@ -63,9 +63,77 @@
         </div>
       </div>
       <h3 class="fx-sub">投资资产明细（占比以总资产为分母）</h3>
+      <div class="fx-note" id="investNote"></div>
       <div class="scroll"><table id="investTable"></table></div>
-      <h3 class="fx-sub">科目分组明细（流动 / 非流动 / 权益）</h3>
+      <h3 class="fx-sub">科目分组明细（流动 / 非流动 / 权益） <span class="fx-section-extra">迷你走势以最新报告期为终点往前取 12 期，同一时间轴；停更项目如实留空</span></h3>
       <div id="balanceSections" class="fx-balance-sections"></div>
+      <h3 class="fx-sub">LLM 分组解读 <span class="fx-section-extra">历史走势 · 结构变化 · 跨表验证</span></h3>
+      <div class="fx-narrative" id="balanceNarrative">解读生成中…</div>
+      <details class="fx-evidence">
+        <summary>财报原文摘录（点击展开，供人工核对）</summary>
+        <div id="balanceEvidence"></div>
+      </details>
+      <details class="fx-evidence">
+        <summary>联营 / 合营公司财报原文摘录（点击展开）</summary>
+        <div id="associateEvidence"></div>
+      </details>
+    </section>
+
+    <section class="panel" id="incomePanel">
+      <h2>利润表拆解 <span class="fx-section-extra">默认差分单季 · 可切财报累计 · 金额与比率由代码计算</span></h2>
+      <div class="fx-toolbar">
+        <div class="fx-switch" id="incomeFreqSwitch">
+          <button class="active" data-freq="single">单季口径</button>
+          <button data-freq="cumulative">财报累计</button>
+        </div>
+        <span class="fx-hint" id="incomeMeta"></span>
+      </div>
+      <h3 class="fx-sub">利润桥（从收入到归母净利润）</h3>
+      <div id="incomeBridge" class="chart chart-mid"></div>
+      <div class="fx-pie-grid">
+        <div>
+          <h3 class="fx-sub">净利润归属</h3>
+          <div id="incomeAttributionPie" class="chart chart-mid"></div>
+        </div>
+        <div>
+          <h3 class="fx-sub">期间费用结构</h3>
+          <div id="incomeExpensePie" class="chart chart-mid"></div>
+        </div>
+      </div>
+      <div class="fx-note" id="incomeNote"></div>
+      <h3 class="fx-sub">科目分组明细（收入 / 费用 / 利润 / 归属）
+        <span class="fx-section-extra">迷你走势为最近 12 个报告期，同一时间轴；点击放大看多年，点击柱子出解释</span>
+      </h3>
+      <div id="incomeSections" class="fx-balance-sections"></div>
+      <h3 class="fx-sub">LLM 分组解读 <span class="fx-section-extra">历史走势 · 组成变化 · 跨表验证</span></h3>
+      <div class="fx-toolbar">
+        <button class="fx-btn" id="refreshIncomeNarrative">重新解读</button>
+      </div>
+      <div class="fx-narrative" id="incomeNarrative">解读生成中…</div>
+      <details class="fx-evidence">
+        <summary>财报原文摘录（点击展开，供人工核对）</summary>
+        <div id="incomeEvidence"></div>
+      </details>
+    </section>
+
+    <section class="panel" id="cashflowPanel">
+      <h2>现金流量表拆解 <span class="fx-section-extra">默认差分单季 · 可切财报累计 · 金额由代码计算</span></h2>
+      <div class="fx-toolbar">
+        <div class="fx-switch" id="cashflowFreqSwitch">
+          <button class="active" data-freq="single">单季口径</button>
+          <button data-freq="cumulative">财报累计</button>
+        </div>
+        <span class="fx-hint" id="cashflowMeta"></span>
+      </div>
+      <h3 class="fx-sub">现金桥（期初现金 → 三大活动 → 期末现金）</h3>
+      <div id="cashflowBridge" class="chart chart-mid"></div>
+      <h3 class="fx-sub">三大活动现金流走势 <span class="fx-section-extra">柱：经营/投资/筹资净额 · 线：期末现金余额（时点）</span></h3>
+      <div id="cashflowTrend" class="chart chart-mid"></div>
+      <div class="fx-note" id="cashflowNote"></div>
+      <h3 class="fx-sub">科目分组明细（经营 / 投资 / 筹资 / 现金余额）
+        <span class="fx-section-extra">迷你走势为最近 12 个报告期，同一时间轴；点击放大看多年，点击柱子出解释</span>
+      </h3>
+      <div id="cashflowSections" class="fx-balance-sections"></div>
       <h3 class="fx-sub">历史自由现金流 vs 经营现金流（亿元）· 叠加期末股价（右轴）</h3>
       <div class="fx-toolbar">
         <div class="fx-switch" id="fcfFreqSwitch">
@@ -76,11 +144,14 @@
       </div>
       <div id="fcfChart" class="chart chart-mid"></div>
       <div class="fx-note" id="fcfNote"></div>
-      <h3 class="fx-sub">LLM 分组解读</h3>
-      <div class="fx-narrative" id="balanceNarrative">解读生成中…</div>
+      <h3 class="fx-sub">LLM 分组解读 <span class="fx-section-extra">历史走势 · 组成变化 · 跨表验证</span></h3>
+      <div class="fx-toolbar">
+        <button class="fx-btn" id="refreshCashflowNarrative">重新解读</button>
+      </div>
+      <div class="fx-narrative" id="cashflowNarrative">解读生成中…</div>
       <details class="fx-evidence">
-        <summary>联营 / 合营公司财报原文摘录（点击展开）</summary>
-        <div id="associateEvidence"></div>
+        <summary>财报原文摘录（点击展开，供人工核对）</summary>
+        <div id="cashflowEvidence"></div>
       </details>
     </section>
 
@@ -129,6 +200,7 @@
           <button data-freq="year">按年度</button>
         </div>
         <button class="fx-btn" id="detailOverlayBtn">叠加其他科目（最多 3 项）</button>
+        <button class="fx-btn" id="detailExplainBtn">解释最新一期（读当期财报）</button>
         <span class="fx-hint" id="detailHint"></span>
       </div>
       <div class="fx-overlay-panel" id="detailOverlayPanel" hidden>
@@ -149,6 +221,8 @@
         <div>
           <h3 id="explainTitle">指标解释</h3>
           <span class="fx-hint" id="explainMeta"></span>
+          <a id="explainOpenReport" class="fx-report-link" href="#" target="_blank" rel="noopener noreferrer"
+             title="在财报阅读器中打开该报告期原文">阅读本期财报原文 →</a>
         </div>
         <button class="fx-modal-close" data-close-explain aria-label="关闭">×</button>
       </div>
@@ -166,6 +240,7 @@
     </div>
   </div>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/financials.js?v=20261127l"></script>
+  <script src="/static/js/document-link.js?v=20261127m"></script>
+  <script src="/static/js/financials.js?v=20261129k"></script>
 </body>
 </html>

@@ -93,6 +93,14 @@ def _balance_breakdown_cache_path(symbol: str) -> Path:
     return _cache_dir() / f"balance_breakdown_{symbol}.json"
 
 
+def _income_breakdown_cache_path(symbol: str) -> Path:
+    return _cache_dir() / f"income_breakdown_{symbol}.json"
+
+
+def _cashflow_breakdown_cache_path(symbol: str) -> Path:
+    return _cache_dir() / f"cashflow_breakdown_{symbol}.json"
+
+
 def _read_cache(path: Path, ttl_days: float) -> dict[str, Any] | None:
     if not path.exists():
         return None

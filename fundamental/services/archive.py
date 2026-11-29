@@ -41,8 +41,17 @@ def archive_documents(
     symbol: str,
     db_path: Path | None = None,
     per_type: int = 3,
+    start: str | None = None,
+    end: str | None = None,
+    years: set[str] | list[str] | None = None,
+    doc_types: list[str] | None = None,
 ) -> dict[str, int]:
-    """下载各报告期的财报 PDF，提取文本，并存档。"""
+    """下载各报告期的财报 PDF，提取文本，并存档。
+
+    start/end 限定公告发布日期区间；years 进一步限定报告期年份；doc_types
+    限定报告类型，用于单独补档历史报告期（默认参数下行为与原来一致：拉
+    最近 per_type 份）。
+    """
     conn = db.init_db(db_path)
     code, market = parse_symbol(symbol)
     # 原文取证按市场选源：A 股巨潮，港股披露易；两者实现同一 Port 契约
@@ -52,9 +61,17 @@ def archive_documents(
         conn.close()
         return {"error": "股票不存在，请先 fetch_data"}
 
+    wanted = {str(year) for year in years} if years is not None else None
+    types = [DocType(item) for item in doc_types] if doc_types else _DOC_TYPES
     stats: dict[str, int] = {}
-    for doc_type in _DOC_TYPES:
-        documents = provider.list_documents(symbol, doc_type.value)
+    for doc_type in types:
+        # 默认不传 start/end，保持与既有 provider mock 的调用签名兼容
+        if start is None and end is None:
+            documents = provider.list_documents(symbol, doc_type.value)
+        else:
+            documents = provider.list_documents(symbol, doc_type.value, start=start, end=end)
+        if wanted is not None:
+            documents = [doc for doc in documents if doc.period in wanted]
         downloaded = 0
         for document in documents:
             if downloaded >= per_type:

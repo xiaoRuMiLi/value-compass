@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from ._balance_breakdown import generate_balance_breakdown_narrative
 from ._financial_trend import generate_financial_trend_narrative
+from ._statement_group_narrative import (
+    generate_cashflow_breakdown_narrative,
+    generate_income_breakdown_narrative,
+)
 from ._forensics import generate_financial_forensics
 from ._masters import generate_masters_narrative
 from ._metric_explanation import generate_metric_explanation, list_cached_explanations
@@ -19,6 +23,8 @@ from ._valuation_params import generate_valuation_params
 
 __all__ = [
     "generate_balance_breakdown_narrative",
+    "generate_income_breakdown_narrative",
+    "generate_cashflow_breakdown_narrative",
     "generate_financial_trend_narrative",
     "generate_financial_forensics",
     "generate_masters_narrative",

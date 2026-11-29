@@ -5,8 +5,12 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fundamental.services.narrative import _metric_explanation as me
 
@@ -72,6 +76,95 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(snap["当期同表科目"][0]["科目"], "科目29")
         self.assertEqual(len(snap["历史同表科目"]), 2)
         self.assertEqual(snap["历史同表科目"][0]["报告期"], "2024年报")
+
+
+class ProfitStructureAndMinedEvidenceTest(unittest.TestCase):
+    """A（利润结构逐科目）与 D（复用通读缓存）的纯逻辑测试。"""
+
+    def test_profit_bridge_covers_early_period_and_full_chain(self) -> None:
+        """2022 年报不在体检缓存窗口内，但科目库齐全，利润桥仍应给出完整归因。"""
+        current = {
+            "OPERATE_INCOME": 5545.52e8, "GROSS_PROFIT": 2387.46e8,
+            "004010003": 292.29e8, "004010004": 1066.96e8,
+            "004010002": 80.06e8, "004010999": 1108.27e8,
+            "004011997": 1162.87e8, "004011202": -161.29e8,
+            "TOTAL_PROFIT": 2102.25e8, "004012001": 215.16e8,
+            "004012999": 1887.09e8, "004025002": 1882.43e8,
+        }
+        previous = {
+            "OPERATE_INCOME": 5601.18e8, "GROSS_PROFIT": 2459.44e8,
+            "004010003": 405.94e8, "004010004": 898.47e8,
+            "004010002": 1494.67e8, "004010999": 2649.70e8,
+            "004011202": -164.44e8,
+            "TOTAL_PROFIT": 2480.62e8, "004012001": 202.52e8,
+            "004012999": 2278.10e8, "004025002": 2248.22e8,
+        }
+
+        def fake_rows(symbol: str, report_date: str, report_type: str) -> dict[str, float]:
+            return current if report_date == "2022-12-31" else previous
+
+        with patch.object(me, "_statement_by_code", side_effect=fake_rows):
+            result = me._profit_structure_facts("00700.HK", "2022年报")
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result["对比期"], "2021年报")
+        self.assertAlmostEqual(result["营业利润"], 1108.27, places=2)
+        self.assertAlmostEqual(result["税前利润"], 2102.25, places=2)
+        self.assertAlmostEqual(result["营业利润以下合计"], 993.98, places=2)
+
+        rows = {row["科目"]: row for row in result["利润桥"]}
+        self.assertAlmostEqual(rows["营运收入"]["变化"], -55.66, places=2)
+        self.assertAlmostEqual(rows["行政开支"]["变化"], 168.49, places=2)
+        self.assertAlmostEqual(rows["其他收益"]["变化"], -1414.61, places=2)
+        self.assertEqual(rows["行政开支"]["影响"], "上升")
+        self.assertIsNone(rows["溢利其他项目（投资/处置/公允价值/减值等）"]["同报告期上期"])
+        # 未披露科目不补 0，进入「未对齐科目」供模型提示
+        self.assertTrue(any("溢利其他项目" in row["科目"] for row in result["未对齐科目"]))
+        # 关键变化按绝对金额排序：经营溢利(−1541.43) > 其他收益(−1414.61)
+        self.assertEqual(result["关键变化"][0]["科目"], "经营溢利")
+        self.assertIn("其他收益", [row["科目"] for row in result["关键变化"][:3]])
+        # 营业利润以下逐科目仍保留旧字段，前端兼容
+        self.assertTrue(any("应占联营公司溢利" == row["科目"] for row in result["逐科目"]))
+
+    def test_profit_bridge_reclass_hint_when_both_periods_disclose(self) -> None:
+        current = {"004010002": 80.06e8, "004011997": 1162.87e8}
+        previous = {"004010002": 1494.67e8, "004011997": -60.90e8}
+        with patch.object(me, "_statement_by_code", side_effect=lambda *a: current if a[1] == "2023-12-31" else previous):
+            result = me._profit_structure_facts("00700.HK", "2023年报")
+        self.assertIn("核对提示", result)
+        self.assertIn("重分类", result["核对提示"])
+
+    def test_profit_bridge_missing_data_returns_none(self) -> None:
+        with patch.object(me, "_statement_by_code", return_value={}):
+            self.assertIsNone(me._profit_structure_facts("000001.SZ", "2023年报"))
+
+    def test_profit_bridge_unsupported_period_returns_none(self) -> None:
+        self.assertIsNone(me._profit_structure_facts("000001.SZ", "2024Q4"))
+
+    def test_template_shows_profit_bridge_and_digest(self) -> None:
+        facts = {
+            "选中指标": [{
+                "指标": "归母净利润", "当期报告期": "2023年报", "当期值": 1152.0,
+                "单位": "亿元", "上期值": 1940.0, "去年同期值": 1940.0,
+                "同比%": -40.6, "环比%": -40.6,
+            }],
+            "当期同表科目": [],
+            "利润结构逐科目": {
+                "报告期": "2023年报", "对比期": "2022年报",
+                "营业利润": 1600.74, "税前利润": 1613.24, "营业利润以下合计": 12.5,
+                "关键变化": [
+                    {"层级": "营业利润以下", "科目": "其他项目", "本期": -60.9,
+                     "同报告期上期": 1162.87, "变化": -1223.77, "影响": "对利润不利"},
+                ],
+                "逐科目": [
+                    {"科目": "其他项目", "本期": -60.9, "同报告期上期": 1162.87, "变化": -1223.77},
+                ],
+            },
+            "当期财报要点": {"原文引文": [{"报告期": "2023年报", "原文": "重分类说明"}]},
+        }
+        text = me._template(facts, [])
+        self.assertIn("-1223.77", text)
+        self.assertIn("重分类说明", text)
 
 
 class CacheAndFallbackTest(unittest.TestCase):
@@ -155,7 +248,7 @@ class DbCacheTest(unittest.TestCase):
 
         conn = db.connect(self.db_path)
         try:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 9)
             names = [row[1] for row in conn.execute("PRAGMA table_info(metric_explanation_cache)")]
             self.assertIn("cache_key", names)
             self.assertIn("summary", names)
@@ -197,6 +290,137 @@ class DbCacheTest(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(me.list_cached_explanations("600519.SH"), [])
+
+
+class AuditStyleExplanationTest(unittest.TestCase):
+    """单期解释升级为质疑式交叉审计：prompt 约束 + 全文审计接入。"""
+
+    def test_prompt_requires_skeptical_cross_validation(self) -> None:
+        from fundamental.utils.prompts import load_prompt
+
+        prompt = load_prompt("metric_explanation")
+        self.assertIn("质疑", prompt)
+        self.assertIn("交叉验证", prompt)
+        self.assertIn("全文审计", prompt)
+        self.assertIn("公司说法 vs 数据", prompt)
+        self.assertIn("需核对", prompt)
+        self.assertIn("定性为", prompt)  # 质疑把不利变化定性为「投入」
+        self.assertIn("存在矛盾", prompt)
+        self.assertIn("不得自行计算或改写任何数字", prompt)
+
+    def test_fingerprint_includes_full_audit(self) -> None:
+        """全文审计版本纳入指纹，审计更新时旧解释自动失效。"""
+        import inspect
+
+        src = inspect.getsource(me.generate_metric_explanation)
+        self.assertIn("full_audit", src)
+        self.assertIn("ensure_full_audit", src)
+        self.assertIn("audit_brief", src)
+
+    def test_full_audit_attached_in_facts(self) -> None:
+        """generate 走通后，事实包里的全文审计有立场标记与摘录。"""
+        from fundamental.services.narrative import _report_full_audit as fa
+
+        audit = fa.ensure_full_audit("00700.HK", "2026-09-30")
+        self.assertTrue(audit.get("available"))
+        stances = {row.get("立场") for row in (audit.get("原文摘录") or [])}
+        self.assertIn("negative", stances)
+        # 不利信息优先：第一条应为 negative
+        rows = audit.get("原文摘录") or []
+        self.assertTrue(rows)
+        self.assertEqual(rows[0].get("立场"), "negative")
+
+
+class PeriodToDbKeysTest(unittest.TestCase):
+    """仪表盘与拆解视图两套期次标签都要能解析，否则利润结构恒为 null。"""
+
+    def test_dashboard_labels(self) -> None:
+        self.assertEqual(
+            me._period_to_db_keys("2026Q3"),
+            ("2026-09-30", "Q3", "2025-09-30", "Q3"),
+        )
+        self.assertEqual(
+            me._period_to_db_keys("2025年报"),
+            ("2025-12-31", "FY", "2024-12-31", "FY"),
+        )
+
+    def test_breakdown_iso_and_year_labels(self) -> None:
+        self.assertEqual(
+            me._period_to_db_keys("2026-09-30"),
+            ("2026-09-30", "Q3", "2025-09-30", "Q3"),
+        )
+        self.assertEqual(
+            me._period_to_db_keys("2026-06-30"),
+            ("2026-06-30", "H1", "2025-06-30", "H1"),
+        )
+        self.assertEqual(
+            me._period_to_db_keys("2026-03-31"),
+            ("2026-03-31", "Q1", "2025-03-31", "Q1"),
+        )
+        self.assertEqual(
+            me._period_to_db_keys("2026-12-31"),
+            ("2026-12-31", "FY", "2025-12-31", "FY"),
+        )
+        self.assertEqual(
+            me._period_to_db_keys("2025年"),
+            ("2025-12-31", "FY", "2024-12-31", "FY"),
+        )
+
+    def test_unknown_period_returns_none(self) -> None:
+        self.assertIsNone(me._period_to_db_keys("2026-02-28"))  # 非报告期末
+        self.assertIsNone(me._period_to_db_keys("bad"))
+
+
+class FcfScopeTest(unittest.TestCase):
+    """FCF 图点击解释：fcf 口径从 fcf_history 构造三指标，单季/年度均覆盖。"""
+
+    @staticmethod
+    def _view() -> dict[str, Any]:
+        return {
+            "fcf_history": {
+                "labels": ["2026-06-30", "2026-09-30"],
+                "values": [100.0, -50.0],      # 已是亿元，不再缩放
+                "ocf": [120.0, 30.0],
+                "price": [1300.0, 1258.62],   # 元，右轴
+                "yearly": {
+                    "labels": ["2025年", "2026年"],
+                    "values": [583.95, 826.09],
+                    "ocf": [615.22, 840.6],
+                    "price": [1377.18, 1485.8],
+                },
+            }
+        }
+
+    def test_scope_registered(self) -> None:
+        self.assertIn("fcf", me._ALLOWED_SCOPE)
+
+    def test_single_quarter_items(self) -> None:
+        with patch(
+            "fundamental.services.cashflow_breakdown.build_cashflow_view",
+            return_value=self._view(),
+        ):
+            items, labels, _ = me._items_and_labels("600519.SH", "fcf", "", "2026-09-30")
+        self.assertEqual(labels, ["2026-06-30", "2026-09-30"])
+        self.assertEqual([it["key"] for it in items], ["自由现金流", "经营现金流", "期末股价"])
+        self.assertEqual([it["scale"] for it in items], [1, 1, 1])  # 已是展示单位
+        facts = me._selected_facts(
+            items, labels, ["自由现金流", "经营现金流", "期末股价"], 1
+        )
+        self.assertEqual(facts[0]["当期值"], -50.0)
+        self.assertEqual(facts[1]["当期值"], 30.0)
+        self.assertEqual(facts[2]["当期值"], 1258.62)
+        self.assertEqual(facts[2]["单位"], "元（右轴）")
+
+    def test_yearly_items(self) -> None:
+        with patch(
+            "fundamental.services.cashflow_breakdown.build_cashflow_view",
+            return_value=self._view(),
+        ):
+            items, labels, _ = me._items_and_labels("600519.SH", "fcf", "", "2026年")
+        self.assertEqual(labels, ["2025年", "2026年"])
+        facts = me._selected_facts(items, labels, ["自由现金流"], 1)
+        self.assertEqual(facts[0]["当期值"], 826.09)
+        self.assertEqual(facts[0]["单位"], "亿元")
 
 
 if __name__ == "__main__":

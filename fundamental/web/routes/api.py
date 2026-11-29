@@ -15,10 +15,14 @@ from fundamental.services.analyze import (
 )
 from fundamental.services import document_reader, report_facts
 from fundamental.services.balance_breakdown import build_balance_view
+from fundamental.services.cashflow_breakdown import build_cashflow_view
 from fundamental.services.financial_dashboard import build_financial_dashboard
+from fundamental.services.income_breakdown import build_income_view
 from fundamental.services.narrative import (
     generate_balance_breakdown_narrative,
+    generate_cashflow_breakdown_narrative,
     generate_financial_forensics,
+    generate_income_breakdown_narrative,
     generate_financial_trend_narrative,
     generate_masters_narrative,
     generate_metric_explanation,
@@ -167,10 +171,40 @@ def get_balance_breakdown(symbol: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/stock/{symbol}/income-breakdown")
+def get_income_breakdown(symbol: str) -> dict[str, Any]:
+    """利润表拆解：科目分组、单季/累计口径、利润桥与构成饼图。"""
+    try:
+        return build_income_view(symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/stock/{symbol}/cashflow-breakdown")
+def get_cashflow_breakdown(symbol: str) -> dict[str, Any]:
+    """现金流量表拆解：三大活动分组、单季/累计口径、现金桥与趋势。"""
+    try:
+        return build_cashflow_view(symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/stock/{symbol}/balance-narrative")
 def get_balance_narrative(symbol: str, refresh: bool = False) -> dict[str, Any]:
     """资产负债表分组解读：LLM 写文字，数字由代码算。"""
     return generate_balance_breakdown_narrative(symbol, refresh=refresh)
+
+
+@router.get("/stock/{symbol}/income-narrative")
+def get_income_narrative(symbol: str, refresh: bool = False) -> dict[str, Any]:
+    """利润表分组解读：历史走势、组成结构及跨表验证。"""
+    return generate_income_breakdown_narrative(symbol, refresh=refresh)
+
+
+@router.get("/stock/{symbol}/cashflow-narrative")
+def get_cashflow_narrative(symbol: str, refresh: bool = False) -> dict[str, Any]:
+    """现金流量表分组解读：三大活动走势及跨表验证。"""
+    return generate_cashflow_breakdown_narrative(symbol, refresh=refresh)
 
 
 @router.get("/stock/{symbol}/metric-explanation-index")

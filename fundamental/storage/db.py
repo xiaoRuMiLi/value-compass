@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fundamental.utils import paths
 
-SCHEMA_VERSION = 8  # 7→8: metric_explanation_cache（单期指标解释缓存，供悬停提示复用）
+SCHEMA_VERSION = 9  # 8→9: report_digest（当期财报要点库，当前页按需全读后落库复用）
 
 _EXTRACTED_FINANCIAL_DDL = """
 CREATE TABLE IF NOT EXISTS extracted_financial_items (
@@ -52,6 +52,25 @@ CREATE INDEX IF NOT EXISTS idx_metric_expl_cache_symbol
   ON metric_explanation_cache(symbol, scope, stmt_type);
 """
 
+_REPORT_DIGEST_DDL = """
+CREATE TABLE IF NOT EXISTS report_digest (
+  id INTEGER PRIMARY KEY,
+  symbol TEXT NOT NULL,
+  period TEXT NOT NULL,
+  focus_key TEXT NOT NULL,
+  doc_fingerprint TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL,
+  segment_count INTEGER NOT NULL DEFAULT 0,
+  failed_segments INTEGER NOT NULL DEFAULT 0,
+  generated_at TEXT NOT NULL,
+  UNIQUE(symbol, period, focus_key)
+);
+CREATE INDEX IF NOT EXISTS idx_report_digest_lookup
+  ON report_digest(symbol, period);
+"""
+
 _MIGRATIONS = {
     1: ["ALTER TABLE snapshots ADD COLUMN pct_change REAL;"],
     2: [
@@ -77,6 +96,7 @@ _MIGRATIONS = {
         _EXTRACTED_FINANCIAL_DDL,
     ],
     7: [_METRIC_EXPLANATION_CACHE_DDL],
+    8: [_REPORT_DIGEST_DDL],
 }
 
 
