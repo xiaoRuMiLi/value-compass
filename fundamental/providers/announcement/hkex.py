@@ -26,10 +26,22 @@ _BASE = "https://www1.hkexnews.hk"
 _HEADERS = {"Referer": "https://www1.hkexnews.hk/search/titlesearch.xhtml"}
 
 _DOC_KEYWORDS = {
-    DocType.ANNUAL_REPORT: ("年報", "全年業績公佈"),
-    DocType.SEMI_REPORT: ("中期報告", "中期業績公佈"),
-    DocType.Q1_REPORT: ("第一季度報告", "三月三十一日止三個月業績公佈"),
-    DocType.Q3_REPORT: ("第三季度報告", "九月三十日止三個月及九個月業績公佈"),
+    # 「財務年度報告 / 財務年度業績公告」是阿里、京东等 3 月财年制港股公司的
+    # 年报措辞（如「2026財務年度報告」「2026財務年度業績公告」），与腾讯的
+    # 「截至...止年度全年業績公佈」不同。两类都要收，否则这类公司年报全漏。
+    DocType.ANNUAL_REPORT: (
+        "年報", "全年業績公佈", "財務年度報告", "财务年度报告",
+        "財務年度業績公告", "财务年度业绩公告",
+    ),
+    DocType.SEMI_REPORT: ("中期報告", "中期業績公佈", "中期業績公告"),
+    DocType.Q1_REPORT: (
+        "第一季度報告", "三月三十一日止三個月業績公佈",
+        "六月底止季度業績公告", "六月底止季度業績",
+    ),
+    DocType.Q3_REPORT: (
+        "第三季度報告", "九月三十日止三個月及九個月業績公佈",
+        "十二月底止季度業績公告", "十二月底止季度業績",
+    ),
 }
 _EXCLUDE = ("環境、社會及管治", "ESG", "英文版", "English")
 _CN_DIGITS = {
