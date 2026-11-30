@@ -222,13 +222,53 @@ Logistic 饱和拟合 K≈16.0 亿（R²=0.9957），2030 年预测区间 15.2�
   用户规模历史与情景预测图 + 同比卡片 + 来源表；无数据时显示「未找到可靠来源」。
 
 首批已导入：腾讯 `00700.HK` / `user_metrics_history` 共 93 条（81 已披露 + 12 预测）。
+随后扩展为多主题批量采集（business_model / ecosystem / competition / industry_trend / policy_tech），
+`collect_research.py --all` 一次导入全部主题，共 147 条外部源事实。
 
 ---
 
-## 7. 待办 / 扩展
+## 7. 第二条链路：LLM 从财报原文抽取（与互联网源并行）
 
-- [x] 确认 §6 表结构与页面落点（扩展现有产品页，不新建页面）。
-- [x] 落地 `research_facts` 表 + `ResearchFact` 模型 + 采集脚本 + API + 产品页图表。
+互联网源给「第三方视角的结构化数值」，但生意模式 / 产品线 / 竞争地位 / 行业展望这类
+叙述型事实，公司年报的 MD&A 才是最权威的一手来源。因此新建一条**并行链路**：
+
+| 维度 | 互联网源（链路一） | LLM 财报抽取（链路二） |
+|---|---|---|
+| 数据来源 | 搜索 / 权威页面爬取 | 已归档的公司年报 PDF→TXT |
+| topic | business_model 等 6 个 | `report_extracted` |
+| 值形态 | 数值为主，可绘图 | 叙述事实 + 逐字引文，不绘图 |
+| source_tier | A/B/C 按来源定 | 固定 A（一手财报） |
+| confidence | 由来源级别映射 | LLM 抽取确定度（high/medium-high/medium），与来源级别解耦 |
+| 写入脚本 | `scripts/collect_research.py` | `scripts/extract_report_research.py` |
+
+**防幻觉三道闸**（任不过即剔除，绝不写假事实）：
+1. 引文逐字核验：模型给的 `quote` 必须忽略空白后能在归档原文原样定位（复用 `_quote_verified`）。
+2. claim 数字校验：`claim` 中每个阿拉伯数字都必须在 `quote` 中出现，防模型凭空造数。
+3. 维度白名单：`dimension` 必须是 9 个预置维度之一，否则剔除。
+
+实现组件：
+- `prompts/research_report_extract.md`：抽取提示词（9 维度 + 可信度三档定义 + 严格 JSON 输出）。
+- `fundamental/services/research_report_extract.py`：取近 N 份年报 → 分段 → LLM 逐段抽取 →
+  三道闸 → 按「维度+引文指纹」去重 → 按文档指纹缓存。降级不阻断。
+- `scripts/extract_report_research.py`：抽取并落盘 `data/research/<code>/report_extracted.json` +
+  入库；`--from-cache` 可只重导入不调 LLM。
+- `POST /api/stock/{symbol}/research-extract`：`force=false` 缓存优先（年报未变则秒回），
+  `force=true` 强制重抽；页面按钮默认走缓存。
+- `pages/company-research.html` + `static/js/company-research.js`：独立「产品·行业研究页」，
+  两条链路同页分板块展示；研报抽取事实按 9 维度折叠，每条可展开看引文与可信度。
+
+腾讯样板已抽取：3 份年报（2025/2024/2023）→ 74 条事实，9 维度全覆盖，
+63 条 high / 11 条 medium。结果在 `data/research/00700/report_extracted.json`。
+**A 股同样适用**：把 `symbol` 换成 `600519.SH` 等即可，链路由 `documents` 表驱动，不区分市场。
+
+---
+
+## 8. 待办 / 扩展
+
+- [x] 确认表结构与页面落点（最终：独立 `pages/company-research.html`，两条链路并行）。
+- [x] 落地 `research_facts` 表 + `ResearchFact` 模型 + 采集脚本 + API。
+- [x] 落地第二条链路：LLM 财报抽取 + 三道闸 + 缓存 + 独立研究页（腾讯样板 74 条）。
 - [ ] 跑首批腾讯全维度采集，产出 `data/research/00700/*.md`（已先完成用户规模一节）。
 - [ ] 回溯 §4 中 C 源数字到 A/B 源（游戏份额、研发投入、专利数、Sensor Tower 发行商收入）。
 - [ ] 补齐 A 股样例（如贵州茅台：渠道 / 产品结构 / 行业趋势走已有 provider + 统计局 + 艾瑞）。
+- [ ] 对同一维度做「财报自述 vs 第三方数据」的自动对立呈现（研究页已有交叉验证框架，可扩展）。

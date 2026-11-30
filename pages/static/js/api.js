@@ -11,4 +11,14 @@
     if (!response.ok) throw new Error(`${response.status} ${url}`);
     return response.json();
   };
+
+  window.VC.postJSON = async function postJSON(url, body) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    if (!response.ok) throw new Error(`${response.status} ${url}`);
+    return response.json();
+  };
 })();

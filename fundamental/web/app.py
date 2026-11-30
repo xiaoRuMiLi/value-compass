@@ -89,3 +89,9 @@ def holders_track_page() -> FileResponse:
 @app.get("/products")
 def products_page() -> FileResponse:
     return FileResponse(_PAGES_DIR / "products.html")
+
+
+@app.get("/company-research")
+def company_research_page() -> FileResponse:
+    """产品·行业研究页：互联网结构化源 + LLM 财报抽取两条并行链路。"""
+    return FileResponse(_PAGES_DIR / "company-research.html")

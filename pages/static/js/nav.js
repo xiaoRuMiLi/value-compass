@@ -8,6 +8,7 @@
     "/calendar",
     "/calculator",
     "/products",
+    "/company-research",
     "/compare",
     "/holders",
   ];
@@ -19,6 +20,7 @@
     ["/calendar", "日历"],
     ["/calculator", "计算器"],
     ["/products", "产品"],
+    ["/company-research", "研究"],
   ];
   const MARKET_LINKS = [
     ["/industry", "行业"],

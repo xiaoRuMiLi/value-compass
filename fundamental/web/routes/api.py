@@ -18,6 +18,7 @@ from fundamental.services.balance_breakdown import build_balance_view
 from fundamental.services.cashflow_breakdown import build_cashflow_view
 from fundamental.services.financial_dashboard import build_financial_dashboard
 from fundamental.services.income_breakdown import build_income_view
+from fundamental.services.research_dashboard import build_research_dashboard
 from fundamental.services.narrative import (
     generate_balance_breakdown_narrative,
     generate_cashflow_breakdown_narrative,
@@ -745,4 +746,33 @@ def get_research_facts(
         "forecast": forecast,
         "forecast_target": next((r["metric"] for r in rows if r["kind"] == "forecast"), ""),
         "sources": list(sources.values()),
+    }
+
+
+@router.get("/stock/{symbol}/research-dashboard")
+def get_research_dashboard(symbol: str) -> dict[str, Any]:
+    """研究页聚合数据：多主题事实 + 交叉验证 + 同源数字冲突 + LLM 财报抽取事实。"""
+    return build_research_dashboard(symbol)
+
+
+@router.post("/stock/{symbol}/research-extract")
+def post_research_extract(symbol: str, force: bool = False) -> dict[str, Any]:
+    """触发第二条链路：LLM 从归档财报原文抽取产品/竞争/行业事实并落库。
+
+    抽取结果按「文档指纹」缓存，未变更时直接复用；force=true 强制重跑。
+    """
+    from fundamental.services.research_report_extract import extract_report_facts
+    from scripts.extract_report_research import import_extracted
+
+    payload = extract_report_facts(symbol, force=force)
+    imported = 0
+    if payload.get("available"):
+        imported = import_extracted(symbol, payload)
+    return {
+        "available": payload.get("available", False),
+        "note": payload.get("note", ""),
+        "facts": len(payload.get("facts", [])),
+        "imported": imported,
+        "from_cache": payload.get("from_cache", False),
+        "counts": payload.get("counts", {}),
     }

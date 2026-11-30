@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>value-compass · 产品·行业研究</title>
+  <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
+  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130b">
+  <script src="/static/js/api.js?v=20261130b"></script>
+  <script src="/static/js/common.js"></script>
+  <script src="/static/js/nav.js?v=20261130b" defer></script>
+</head>
+<body>
+  <main>
+    <section class="panel research-hero">
+      <h1>产品 · 行业研究</h1>
+      <div id="hero-summary" class="hero-summary">加载中…</div>
+    </section>
+
+    <section class="panel">
+      <h2>生意模式与收入结构</h2>
+      <p class="muted">公司靠什么挣钱：分部收入占比与关键投入。金额来自公司业绩公告，占比由同一公告的分部金额计算。</p>
+      <div id="revenue-chart" class="chart chart-sm"></div>
+      <div id="business-cards" class="metric-grid"></div>
+    </section>
+
+    <section class="panel">
+      <h2>用户规模与生态入口</h2>
+      <p class="muted">官方季度经营数据 + 双情景预测。实线为已披露，虚线为模型外推；合并账户口径含多账户与海外 WeChat。</p>
+      <div id="mau-chart" class="chart chart-sm"></div>
+      <div id="mau-cards" class="metric-grid"></div>
+    </section>
+
+    <section class="panel">
+      <h2>微信生态与变现场景</h2>
+      <p class="muted">视频号、小程序、小游戏等生态活跃度。按财报转述口径展示，各产品月活互不可比。</p>
+      <div id="ecosystem-cards" class="metric-grid"></div>
+    </section>
+
+    <section class="panel">
+      <h2>竞争格局</h2>
+      <div id="competition-chart" class="chart chart-sm"></div>
+      <div id="competition-table" class="scroll"></div>
+    </section>
+
+    <section class="panel">
+      <h2>行业趋势与空间</h2>
+      <div id="industry-cards" class="metric-grid"></div>
+      <div id="license-chart" class="chart chart-sm"></div>
+      <div id="long-slope" class="long-slope"></div>
+    </section>
+
+    <section class="panel">
+      <h2>政策环境与技术实力</h2>
+      <div id="policy-cards" class="metric-grid"></div>
+    </section>
+
+    <section class="panel">
+      <h2>LLM 从财报原文抽取（第二条链路）</h2>
+      <p class="muted">与上方互联网结构化数据并行的一条独立链路：模型逐段阅读公司归档年报，抽取产品 / 生意 / 竞争 / 行业事实。每条引文经逐字核验，claim 中的数字必须与引文一致，否则剔除。来源级别 A（一手财报），可信度为该条抽取的确定程度。</p>
+      <div class="extract-bar">
+        <button id="extract-btn" class="btn">抽取财报原文（LLM）</button>
+        <span id="extract-status" class="extract-status">已抽取的结果直接展示；点击按钮可重新抽取最近 3 份年报。</span>
+      </div>
+      <div id="report-facts"></div>
+    </section>
+
+    <section class="panel">
+      <h2>质疑式交叉验证</h2>
+      <p class="muted">下列结论均由带出处的数值按明确公式算出；算不出来就明说，口径错配会被点名。</p>
+      <div id="cross-checks" class="check-list"></div>
+    </section>
+
+    <section class="panel">
+      <h2>数字冲突与未回溯线索</h2>
+      <p class="muted">同源数字冲突一律并列，不取平均、不择一。C 级转述在回溯到一手报告前不入研究事实库。</p>
+      <div id="conflicts"></div>
+      <h3>未入库线索</h3>
+      <div id="uncertain"></div>
+    </section>
+
+    <section class="panel">
+      <h2>来源清单</h2>
+      <div id="sources" class="scroll"></div>
+    </section>
+  </main>
+  <script src="/static/js/vendor/echarts.min.js"></script>
+  <script src="/static/js/company-research.js?v=20261130b"></script>
+</body>
+</html>
