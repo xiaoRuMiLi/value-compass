@@ -71,7 +71,14 @@ def archive_documents(
         else:
             documents = provider.list_documents(symbol, doc_type.value, start=start, end=end)
         if wanted is not None:
-            documents = [doc for doc in documents if doc.period in wanted]
+            # 巨潮公告的 period 常为 None（报告期年份需从标题提取），
+            # 与下方落库年份一致：先取 period，缺失则回退标题年份，避免
+            # 历史年报因 period=None 被全部过滤掉而补档返回 0。
+            def _doc_year(doc: object) -> str | None:
+                period = getattr(doc, "period", None)
+                return str(period) if period else _extract_year(str(getattr(doc, "title", "") or ""))
+
+            documents = [doc for doc in documents if _doc_year(doc) in wanted]
         downloaded = 0
         for document in documents:
             if downloaded >= per_type:

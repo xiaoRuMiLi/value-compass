@@ -135,6 +135,24 @@ _STATEMENT_FIELDS = {
         "TOTAL_PARENT_EQUITY": "归母股东权益",
         "MINORITY_EQUITY": "少数股东权益",
         "TOTAL_EQUITY": "股东权益合计",
+        # 银行专有科目（companyType=3 口径）：通用企业无这些字段，银行报表无货币资金/
+        # 存货/应付账款等通用项。补入后银行资产负债表才不会只剩权益几个数。
+        "CASH_DEPOSIT_PBC": "存放中央银行款项",
+        "DEPOSIT_INTERBANK": "存放同业款项",
+        "LEND_FUND": "拆出资金",
+        "LOAN_ADVANCE": "发放贷款和垫款",
+        "TRADE_FINASSET_NOTFVTPL": "以公允价值计量且其变动计入其他综合收益的金融资产",
+        "FVTPL_FINASSET": "以公允价值计量且其变动计入当期损益的金融资产",
+        "FVTOCI_FINASSET": "以公允价值计量且其变动计入其他综合收益的金融资产(新)",
+        "BUY_RESALE_FINASSET": "买入返售金融资产",
+        "ACCEPT_DEPOSIT": "吸收存款",
+        "IOFI_DEPOSIT": "同业及其他金融机构存放款项",
+        "BORROW_FUND": "拆入资金",
+        "SELL_REPO_FINASSET": "卖出回购金融资产款",
+        "ISSUED_CD": "同业存单",
+        "OTHER_EQUITY_TOOL": "其他权益工具",
+        "GENERAL_RISK_RESERVE": "一般风险准备",
+        "TOTAL_LIAB_EQUITY": "负债和股东权益总计",
     },
     StatementType.CASHFLOW: {
         "SALES_SERVICES": "销售商品提供劳务收到现金",
@@ -443,18 +461,35 @@ class EastmoneyFinancialProvider:
         # 东财 xjllbAjaxNew/zcfzbAjaxNew/lrbAjaxNew 单次 dates 最多返回 5 个报告期，
         # 传更多会静默截断（例如传 8 个只回 5 个），导致历史只落到隔年数据。
         for chunk in _chunks(report_dates, 5):
+            params = {
+                "companyType": "4",
+                "reportDateType": "0",
+                "reportType": "1",
+                "dates": ",".join(chunk),
+                "code": f"{market.value}{code}",
+            }
             payload = self.client.get_json(
                 f"{_STATEMENT_URL}/{_STATEMENT_ENDPOINT[statement]}",
-                params={
-                    "companyType": "4",
-                    "reportDateType": "0",
-                    "reportType": "1",
-                    "dates": ",".join(chunk),
-                    "code": f"{market.value}{code}",
-                },
+                params=params,
                 ttl=3600,
             )
-            for row in payload.get("data") or []:
+            rows = payload.get("data") or []
+            if not rows:
+                # 银行/保险等金融企业报表结构与通用企业不同：companyType=4 返回空，
+                # 需按 companyType=3（银行）等口径重试。利润表通用口径已能覆盖，仅
+                # 资产负债表/现金流量表需要回退，避免银行股三大表缺失。
+                for company_type in ("3", "2", "1"):
+                    retry_params = dict(params, companyType=company_type)
+                    retry = self.client.get_json(
+                        f"{_STATEMENT_URL}/{_STATEMENT_ENDPOINT[statement]}",
+                        params=retry_params,
+                        ttl=3600,
+                    )
+                    retry_rows = retry.get("data") or []
+                    if retry_rows:
+                        rows = retry_rows
+                        break
+            for row in rows:
                 report_date = str(row.get("REPORT_DATE") or "")[:10]
                 report_type = _report_type(report_date)
                 for field_code, field_name in fields.items():
