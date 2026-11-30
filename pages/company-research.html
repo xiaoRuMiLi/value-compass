@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass · 产品·行业研究</title>
   <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
-  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130c">
+  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130d">
   <script src="/static/js/api.js?v=20261130b"></script>
   <script src="/static/js/common.js"></script>
   <script src="/static/js/nav.js?v=20261130b" defer></script>
@@ -39,10 +39,16 @@
           <div id="seg-share-chart" class="chart chart-sm"></div>
         </div>
         <div class="seg-block">
-          <h3>各产品线毛利占比 <span class="seg-hint">（利润贡献近似）</span></h3>
+          <h3>各产品线利润贡献占比 <span class="seg-hint">（毛利口径）</span></h3>
           <div id="seg-profit-chart" class="chart chart-sm"></div>
         </div>
       </div>
+      <h3>各产品线历史贡献走势：收入占比（%）</h3>
+      <p class="muted seg-hint">100% 堆叠，看各产品线收入份额此消彼长。数据源同为年报分部报告，可切换年份核对。</p>
+      <div id="seg-revshare-trend" class="chart chart-sm"></div>
+      <h3>各产品线利润贡献占比走势（毛利口径，%）</h3>
+      <p class="muted seg-hint">100% 堆叠，看各产品线毛利份额的长期迁移。腾讯不披露分部净利润，毛利为最细可得利润口径。</p>
+      <div id="seg-profitshare-trend" class="chart chart-sm"></div>
       <h3>各产品线收入历史增长曲线（亿元）</h3>
       <div id="seg-growth-chart" class="chart chart-md"></div>
       <h3>各产品线毛利率走势（%）</h3>
@@ -112,6 +118,6 @@
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/company-research.js?v=20261130c"></script>
+  <script src="/static/js/company-research.js?v=20261130d"></script>
 </body>
 </html>

@@ -84,6 +84,8 @@
 
     yearSelect.onchange = () => renderSegYear();
     renderSegYear();
+    renderShareTrend("seg-revshare-trend", "revenue_share", "收入占比");
+    renderShareTrend("seg-profitshare-trend", "gross_share", "利润贡献占比（毛利口径）");
     renderSegGrowth();
     renderSegMargin();
     renderSegInsight();
@@ -119,6 +121,42 @@
     };
     pie(items, "revenue", "seg-share-chart", "%");
     pie(items.filter((d) => d.grossShare != null), "grossShare", "seg-profit-chart", "%");
+  }
+
+  // 100% 堆叠面积图：各产品线贡献占比随时间的此消彼长。
+  function renderShareTrend(chartId, field, metricLabel) {
+    const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
+    const series = SEG_ORDER.map((seg) => {
+      const byYear = {};
+      for (const r of _segmentRows) {
+        if (r.segment === `${seg}_revenue` && r[field] != null) byYear[r.period] = r[field];
+      }
+      return {
+        name: SEG_LABELS[seg], type: "line", stack: "share",
+        areaStyle: { opacity: 0.85 }, showSymbol: true, symbolSize: 4,
+        lineStyle: { width: 1, color: SEG_COLORS[seg] },
+        itemStyle: { color: SEG_COLORS[seg] },
+        data: years.map((y) => byYear[y] ?? null),
+      };
+    });
+    segChart(chartId).setOption({
+      animation: false,
+      tooltip: {
+        trigger: "axis",
+        formatter: (params) => {
+          const lines = [`<strong>${esc(params[0]?.axisValue || "")}</strong>`];
+          params.forEach((p) => {
+            if (p.value != null) lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(1)}%`);
+          });
+          return lines.join("<br/>");
+        },
+      },
+      legend: { data: series.map((s) => s.name), top: 0 },
+      grid: { left: 50, right: 20, top: 40, bottom: 36 },
+      xAxis: { type: "category", data: years, boundaryGap: false },
+      yAxis: { type: "value", name: "%", min: 0, max: 100, interval: 20 },
+      series,
+    }, true);
   }
 
   function renderSegGrowth() {

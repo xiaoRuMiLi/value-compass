@@ -74,6 +74,28 @@ class TestSegmentDashboard(unittest.TestCase):
         self.assertAlmostEqual(vas_2025["revenue_share"], 49.1, places=1)
         self.assertAlmostEqual(vas_2025["gross_margin"], 60.2, places=1)
 
+    def test_share_fields_for_trend_charts(self):
+        """历史贡献走势图依赖 revenue_share / gross_share 逐年齐全且堆叠为 100%。"""
+        dashboard = build_research_dashboard("00700.HK")
+        sh = dashboard.get("segment_history", [])
+        if not sh:
+            self.skipTest("分部数据未导入")
+        seg_keys = [f"{k}_revenue" for k in _SEG_ORDER if k != "total"]
+        years = sorted({r["period"] for r in sh})
+        self.assertGreaterEqual(len(years), 2)
+        for year in years:
+            rows = {r["segment"]: r for r in sh if r["period"] == year}
+            for field in ("revenue_share", "gross_share"):
+                vals = [rows[k][field] for k in seg_keys if k in rows and rows[k][field] is not None]
+                # 早期年份可能缺个别分部，但只要有值，合计应≈100（100% 堆叠）
+                if vals:
+                    self.assertAlmostEqual(sum(vals), 100.0, places=0,
+                                           msg=f"{year} {field} sum={sum(vals)}")
+        # 利润贡献占比逐年应可比（2025 增值服务毛利占比最高）
+        vas_2025 = next((r for r in sh if r["segment"] == "vas_revenue" and r["period"] == "2025"), None)
+        self.assertIsNotNone(vas_2025)
+        self.assertAlmostEqual(vas_2025["gross_share"], 52.6, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()
