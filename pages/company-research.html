@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass · 产品·行业研究</title>
   <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
-  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130b">
+  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130c">
   <script src="/static/js/api.js?v=20261130b"></script>
   <script src="/static/js/common.js"></script>
   <script src="/static/js/nav.js?v=20261130b" defer></script>
@@ -22,6 +22,33 @@
       <p class="muted">公司靠什么挣钱：分部收入占比与关键投入。金额来自公司业绩公告，占比由同一公告的分部金额计算。</p>
       <div id="revenue-chart" class="chart chart-sm"></div>
       <div id="business-cards" class="metric-grid"></div>
+    </section>
+
+    <section class="panel">
+      <h2>产品线拆解：收入占比 · 历史增长 · 毛利率与利润贡献</h2>
+      <p class="muted">数据来自腾讯历年年报「分部报告」原文表格（一手）。收入与毛利为披露原值，占比与毛利率为现算并与年报披露值核对。可用年份切换查看各年份的结构。</p>
+      <div class="seg-toolbar">
+        <label>视图年份
+          <select id="seg-year"></select>
+        </label>
+        <span id="seg-source" class="seg-source"></span>
+      </div>
+      <div class="seg-grid">
+        <div class="seg-block">
+          <h3>各产品线收入占比</h3>
+          <div id="seg-share-chart" class="chart chart-sm"></div>
+        </div>
+        <div class="seg-block">
+          <h3>各产品线毛利占比 <span class="seg-hint">（利润贡献近似）</span></h3>
+          <div id="seg-profit-chart" class="chart chart-sm"></div>
+        </div>
+      </div>
+      <h3>各产品线收入历史增长曲线（亿元）</h3>
+      <div id="seg-growth-chart" class="chart chart-md"></div>
+      <h3>各产品线毛利率走势（%）</h3>
+      <div id="seg-margin-chart" class="chart chart-sm"></div>
+      <div id="segment-insight" class="long-slope"></div>
+      <p class="muted seg-disclaimer" id="seg-disclaimer"></p>
     </section>
 
     <section class="panel">
@@ -85,6 +112,6 @@
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/company-research.js?v=20261130b"></script>
+  <script src="/static/js/company-research.js?v=20261130c"></script>
 </body>
 </html>

@@ -159,7 +159,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
         if stock_id is None:
             return {"symbol": symbol, "topics": {}, "conflicts": [],
                     "uncertain": [], "cross_checks": [], "sources": [],
-                    "report_facts": []}
+                    "report_facts": [], "segment_history": []}
         rows = repository.list_research_facts(conn, stock_id)
     finally:
         conn.close()
@@ -168,8 +168,26 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
     all_sources: dict[tuple[str, str], dict[str, Any]] = {}
     flat_metrics: dict[str, dict[str, Any]] = {}
     report_facts: list[dict[str, Any]] = []
+    segment_history: list[dict[str, Any]] = []
     for row in rows:
         topic = row["topic"]
+        # 第三条链路：分部收入/毛利历史，单独成列，供产品线三视图消费。
+        if topic == "segment_history":
+            try:
+                payload = json.loads(row["value"] or "{}")
+            except (ValueError, TypeError):
+                payload = {}
+            seg = {
+                "segment": row["metric"], "period": row["period"],
+                "revenue": payload.get("revenue"), "gross_profit": payload.get("gross_profit"),
+                "gross_margin": payload.get("gross_margin"),
+                "revenue_share": payload.get("revenue_share"),
+                "gross_share": payload.get("gross_share"),
+                "source": row["source_name"], "url": row["source_url"],
+                "tier": row["source_tier"], "confidence": row["confidence"],
+            }
+            segment_history.append(seg)
+            continue
         # 第二条链路：LLM 财报抽取事实单独成列，不混进数值 metric grid。
         if topic == "report_extracted":
             report_facts.append({
@@ -210,6 +228,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
 
     captured = max((row["captured_at"] for row in rows), default="")
     report_facts.sort(key=lambda f: (f["period"], f["dimension"]), reverse=True)
+    segment_history.sort(key=lambda s: (s["segment"], s["period"]))
     return {
         "symbol": symbol,
         "captured_at": captured,
@@ -219,4 +238,10 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
         "uncertain": _load_uncertain(code),
         "cross_checks": _cross_checks(flat_metrics),
         "report_facts": report_facts,
+        "segment_history": segment_history,
+        "segment_note": (
+            "收入/毛利为年报披露原值；毛利率、收入占比、毛利占比均现算（与年报披露值核对一致）。"
+            "腾讯年报不披露分部经营利润/净利润，因此「利润占比」只能以毛利占比近似，"
+            "不可当作净利润占比。"
+        ),
     }

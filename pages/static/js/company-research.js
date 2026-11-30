@@ -23,6 +23,9 @@
     channel: "渠道与营销", tech_patent: "技术与专利", competition: "竞争地位",
     industry_trend: "行业趋势", policy: "政策环境", geography: "地区结构",
   };
+  const SEG_LABELS = { vas: "增值服务", marketing: "营销服务", fintech: "金融科技及企业服务", other: "其他", total: "合计" };
+  const SEG_ORDER = ["vas", "marketing", "fintech", "other"];
+  const SEG_COLORS = { vas: "#2563eb", marketing: "#7c3aed", fintech: "#0891b2", other: "#d97706" };
   const CONF_LABELS = { high: "高", "medium-high": "中高", medium: "中" };
 
   function esc(v) {
@@ -52,6 +55,142 @@
       <div class="sub">${esc(item.period || "")}${item.kind === "forecast" ? " · 预测" : ""}${item.scenario ? " · " + esc(item.scenario) : ""}</div>
       ${caliber}
     </div>`;
+  }
+
+  // ===== 产品线三视图 =====
+  let _segmentRows = [];
+  let _charts = {};
+  function segChart(id) {
+    if (!_charts[id]) _charts[id] = echarts.init(document.getElementById(id));
+    return _charts[id];
+  }
+
+  function renderSegments(rows, note) {
+    _segmentRows = rows || [];
+    if (!_segmentRows.length) return;
+    const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
+    const yearSelect = document.getElementById("seg-year");
+    const prev = yearSelect.value;
+    yearSelect.innerHTML = years.map((y) => `<option value="${esc(y)}">${esc(y)}</option>`).join("");
+    yearSelect.value = years.includes(prev) ? prev : years[years.length - 1];
+
+    const disclaimer = document.getElementById("seg-disclaimer");
+    if (disclaimer) disclaimer.textContent = note || "";
+    const src = document.getElementById("seg-source");
+    if (src) {
+      const s = _segmentRows[0];
+      src.textContent = `来源：${s.source} · ${s.tier}级 · ${s.confidence}`;
+    }
+
+    yearSelect.onchange = () => renderSegYear();
+    renderSegYear();
+    renderSegGrowth();
+    renderSegMargin();
+    renderSegInsight();
+  }
+
+  function renderSegYear() {
+    const year = document.getElementById("seg-year").value;
+    const rowsBySeg = {};
+    for (const r of _segmentRows) if (r.period === year && r.segment !== "total_revenue") rowsBySeg[r.segment] = r;
+    const items = SEG_ORDER.map((seg) => {
+      const r = rowsBySeg[`${seg}_revenue`];
+      return r ? { seg, revenue: r.revenue, grossShare: r.gross_share, margin: r.gross_margin } : null;
+    }).filter(Boolean);
+
+    const pie = (data, valueKey, name, unit) => {
+      segChart(name).setOption({
+        animation: false,
+        tooltip: {
+          trigger: "item",
+          formatter: (p) => `${p.name}<br/>${esc(p.seriesName)}：${Number(p.value).toFixed(1)}${unit}（${p.percent}%）`,
+        },
+        legend: { bottom: 0, type: "scroll" },
+        series: [{
+          name, type: "pie", radius: ["40%", "70%"], center: ["50%", "44%"],
+          label: { formatter: "{b}\n{d}%", fontSize: 11 },
+          data: data.map((d) => ({
+            name: SEG_LABELS[d.seg] || d.seg,
+            value: d[valueKey],
+            itemStyle: { color: SEG_COLORS[d.seg] },
+          })),
+        }],
+      }, true);
+    };
+    pie(items, "revenue", "seg-share-chart", "%");
+    pie(items.filter((d) => d.grossShare != null), "grossShare", "seg-profit-chart", "%");
+  }
+
+  function renderSegGrowth() {
+    const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
+    const series = SEG_ORDER.map((seg) => {
+      const points = _segmentRows.filter((r) => r.segment === `${seg}_revenue` && r.revenue != null);
+      const byYear = Object.fromEntries(points.map((p) => [p.period, p.revenue / 100])); // 百万元→亿元
+      return {
+        name: SEG_LABELS[seg], type: "line", showSymbol: true, symbolSize: 5,
+        data: years.map((y) => byYear[y] ?? null), connectNulls: false,
+        lineStyle: { color: SEG_COLORS[seg], width: 2 }, itemStyle: { color: SEG_COLORS[seg] },
+      };
+    });
+    segChart("seg-growth-chart").setOption({
+      animation: false,
+      tooltip: {
+        trigger: "axis",
+        formatter: (params) => {
+          const lines = [`<strong>${esc(params[0]?.axisValue || "")}</strong>`];
+          params.forEach((p) => { if (p.value != null) lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(0)} 亿元`); });
+          return lines.join("<br/>");
+        },
+      },
+      legend: { data: series.map((s) => s.name), top: 0 },
+      grid: { left: 60, right: 20, top: 40, bottom: 36 },
+      xAxis: { type: "category", data: years },
+      yAxis: { type: "value", name: "亿元" },
+      series,
+    }, true);
+  }
+
+  function renderSegMargin() {
+    const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
+    const series = SEG_ORDER.map((seg) => {
+      const points = _segmentRows.filter((r) => r.segment === `${seg}_revenue` && r.gross_margin != null);
+      const byYear = Object.fromEntries(points.map((p) => [p.period, p.gross_margin]));
+      return {
+        name: SEG_LABELS[seg], type: "line", showSymbol: true, symbolSize: 5,
+        data: years.map((y) => byYear[y] ?? null), connectNulls: false,
+        lineStyle: { color: SEG_COLORS[seg], width: 2 }, itemStyle: { color: SEG_COLORS[seg] },
+      };
+    });
+    segChart("seg-margin-chart").setOption({
+      animation: false,
+      tooltip: { trigger: "axis", valueFormatter: (v) => v == null ? "-" : v + "%" },
+      legend: { data: series.map((s) => s.name), top: 0 },
+      grid: { left: 50, right: 20, top: 40, bottom: 36 },
+      xAxis: { type: "category", data: years },
+      yAxis: { type: "value", name: "%", scale: true },
+      series,
+    }, true);
+  }
+
+  function renderSegInsight() {
+    const node = document.getElementById("segment-insight");
+    if (!node) return;
+    const bySeg = {};
+    for (const r of _segmentRows) (bySeg[r.segment] ||= {})[r.period] = r;
+    const years = Object.keys(bySeg.vas_revenue || {}).sort();
+    if (years.length < 2) return;
+    const first = years[0], last = years[years.length - 1];
+    const parts = [];
+    const vas = bySeg.vas_revenue;
+    if (vas[first] && vas[last]) {
+      parts.push(`增值服务收入占比 ${vas[first].revenue_share}% → ${vas[last].revenue_share}%，毛利占比 ${vas[first].gross_share}% → ${vas[last].gross_share}%`);
+    }
+    const fintech = bySeg.fintech_revenue;
+    if (fintech[first] && fintech[last]) {
+      parts.push(`金融科技及企服毛利占比 ${fintech[first].gross_share}% → ${fintech[last].gross_share}%，毛利率 ${fintech[first].gross_margin}% → ${fintech[last].gross_margin}%`);
+    }
+    node.innerHTML = `📊 <strong>${first}→${last} 结构变化</strong>：` + parts.join("；") +
+      "。毛利占比变化比收入占比更能反映利润结构的迁移（年报不披露分部净利润，毛利为最细可得口径）。";
   }
 
   function renderTopics(data) {
@@ -235,7 +374,9 @@
       renderCrossChecks(data.cross_checks || []);
       renderConflicts(data.conflicts || [], data.uncertain || []);
       renderSources(data.sources || []);
+      renderSegments(data.segment_history || [], data.segment_note || "");
       renderReportFacts(data.report_facts || []);
+      window.addEventListener("resize", () => Object.values(_charts).forEach((c) => c.resize()));
     } catch (e) {
       const hero = document.getElementById("hero-summary");
       if (hero) hero.textContent = "研究数据加载失败：" + (e.message || e);
