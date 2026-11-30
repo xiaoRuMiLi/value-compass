@@ -26,6 +26,8 @@
   const SEG_LABELS = { vas: "增值服务", marketing: "营销服务", fintech: "金融科技及企业服务", other: "其他", total: "合计" };
   const SEG_ORDER = ["vas", "marketing", "fintech", "other"];
   const SEG_COLORS = { vas: "#2563eb", marketing: "#7c3aed", fintech: "#0891b2", other: "#d97706" };
+  // 两张 100% 堆叠走势图专用柔和色（莫兰迪低饱和），避免大面积填色刺眼。
+  const SEG_SOFT_COLORS = { vas: "#8aa6c9", marketing: "#a993b8", fintech: "#7fb0a8", other: "#cbb089" };
   const CONF_LABELS = { high: "高", "medium-high": "中高", medium: "中" };
 
   function esc(v) {
@@ -133,9 +135,9 @@
       }
       return {
         name: SEG_LABELS[seg], type: "line", stack: "share",
-        areaStyle: { opacity: 0.85 }, showSymbol: true, symbolSize: 4,
-        lineStyle: { width: 1, color: SEG_COLORS[seg] },
-        itemStyle: { color: SEG_COLORS[seg] },
+        areaStyle: { opacity: 0.8 }, showSymbol: true, symbolSize: 4,
+        lineStyle: { width: 1, color: SEG_SOFT_COLORS[seg] },
+        itemStyle: { color: SEG_SOFT_COLORS[seg] },
         data: years.map((y) => byYear[y] ?? null),
       };
     });
@@ -360,7 +362,9 @@
           <div class="rf-claim">${esc(f.claim)}</div>
           <details class="rf-quote"><summary>财报原文引文 · ${esc(f.period)} · 可信度 ${esc(CONF_LABELS[f.confidence] || f.confidence)}</summary>
             <blockquote>${esc(f.quote)}</blockquote>
-            <div class="rf-src">来源：${esc(f.source)}</div>
+            <div class="rf-src">来源：${esc(f.source)}
+              ${f.doc_id ? `<a class="rf-jump" href="/document?symbol=${encodeURIComponent(symbol)}&doc=${f.doc_id}&q=${encodeURIComponent(f.quote || "")}&mode=pdf" target="_blank" rel="noopener">跳到财报阅读 ↗</a>` : ""}
+            </div>
           </details>
         </div>`;
       }
@@ -387,6 +391,62 @@
       }
     } catch (e) {
       status.textContent = "触发失败：" + (e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderInterpret(result) {
+    const node = document.getElementById("interp-content");
+    const status = document.getElementById("interp-status");
+    if (!node) return;
+    if (!result || !result.available || !result.content) {
+      node.innerHTML = `<div class="empty-note">${esc(result?.note || "尚无解读。")}</div>`;
+      return;
+    }
+    const c = result.content;
+    const evList = (arr) => (arr || []).map((x) => `<li>${esc(x)}</li>`).join("");
+    const risks = (c.sharp_risks || []).map((r) =>
+      `<div class="interp-risk"><div class="rp">${esc(r.point)}</div><div class="re">依据：${esc(r.evidence)}</div></div>`
+    ).join("");
+    const gaps = (c.data_gaps || []).map((g) => `<li>${esc(g)}</li>`).join("");
+    node.innerHTML = `
+      <div class="interp-one">${esc(c.one_liner)}</div>
+      <div class="interp-grid">
+        <div class="interp-card">
+          <h4>产品竞争力与结构</h4>
+          <p>${esc(c.product_view?.summary || "-")}</p>
+          <p class="ip-label">结构迁移</p>
+          <p>${esc(c.product_view?.trend || "-")}</p>
+          <div class="interp-evidence"><span class="ip-label">依据</span><ul>${evList(c.product_view?.evidence)}</ul></div>
+        </div>
+        <div class="interp-card">
+          <h4>行业趋势与空间</h4>
+          <p>${esc(c.industry_view?.summary || "-")}</p>
+          <p class="ip-label">顺风 / 逆风</p>
+          <p>${esc(c.industry_view?.tailwind_or_headwind || "-")}</p>
+          <div class="interp-evidence"><span class="ip-label">依据</span><ul>${evList(c.industry_view?.evidence)}</ul></div>
+        </div>
+      </div>
+      ${risks ? `<div class="interp-risks"><h4>一针见血的风险与疑点</h4>${risks}</div>` : ""}
+      ${gaps ? `<div class="interp-gaps"><h4>本次数据缺口（需进一步获取）</h4><ul>${gaps}</ul></div>` : ""}
+      <div class="interp-note">${result.from_cache ? "复用缓存（数据指纹未变）" : "本次生成"} · 数据指纹 ${esc(result.fingerprint || "-")} · LLM 只使用本页已入库数据，不编造数字；解读不构成投资建议。</div>
+    `;
+    if (status) status.textContent = "";
+  }
+
+  async function triggerInterpret() {
+    const btn = document.getElementById("interp-btn");
+    const status = document.getElementById("interp-status");
+    if (!btn || !status) return;
+    btn.disabled = true;
+    status.textContent = "正在汇总本页全部数据并调用 LLM（约 10~30 秒）…";
+    try {
+      const result = await postJSON(`/api/stock/${encodeURIComponent(symbol)}/research-interpret?force=true`, {});
+      renderInterpret(result);
+      if (!result.available) status.textContent = result.note || "解读未生成";
+    } catch (e) {
+      status.textContent = "生成失败：" + (e.message || e);
     } finally {
       btn.disabled = false;
     }
@@ -420,8 +480,15 @@
       if (hero) hero.textContent = "研究数据加载失败：" + (e.message || e);
       console.error("研究页加载失败", e);
     }
+    // 解读走独立请求：首屏只读缓存，不阻塞主数据面板。
+    try {
+      const interp = await getJSON(`/api/stock/${encodeURIComponent(symbol)}/research-interpret`);
+      if (interp.available) renderInterpret(interp);
+    } catch (_) { /* 解读缓存不可用时保持空态，不影响主面板 */ }
     const btn = document.getElementById("extract-btn");
     if (btn) btn.addEventListener("click", triggerExtract);
+    const ibtn = document.getElementById("interp-btn");
+    if (ibtn) ibtn.addEventListener("click", triggerInterpret);
   }
 
   init();

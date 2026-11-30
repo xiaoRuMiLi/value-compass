@@ -776,3 +776,23 @@ def post_research_extract(symbol: str, force: bool = False) -> dict[str, Any]:
         "from_cache": payload.get("from_cache", False),
         "counts": payload.get("counts", {}),
     }
+
+
+@router.get("/stock/{symbol}/research-interpret")
+def get_research_interpret(symbol: str) -> dict[str, Any]:
+    """产品与行业 LLM 解读：只读取缓存，不触发模型调用（页面首屏快）。"""
+    from fundamental.services.research_interpret import load_cached
+
+    cached = load_cached(symbol)
+    if cached is None:
+        return {"symbol": symbol, "available": False, "content": None,
+                "note": "尚未生成解读，点击「生成产品与行业解读」按钮。", "from_cache": False}
+    return cached
+
+
+@router.post("/stock/{symbol}/research-interpret")
+def post_research_interpret(symbol: str, force: bool = False) -> dict[str, Any]:
+    """触发产品与行业 LLM 解读；数据指纹未变时复用缓存，force=true 强制重跑。"""
+    from fundamental.services.research_interpret import interpret
+
+    return interpret(symbol, force=force)

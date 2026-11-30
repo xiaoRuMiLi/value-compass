@@ -291,12 +291,27 @@ Logistic 饱和拟合 K≈16.0 亿（R²=0.9957），2030 年预测区间 15.2�
 
 ---
 
-## 9. 待办 / 扩展
+## 9. 第四条链路：LLM 产品与行业深度解读（数据消费层）
+
+前三条链路负责「采集与抽取」，本链路负责「消费」——把研究页全量数据喂给 LLM，输出一针见血的产品与行业判断。
+
+- `prompts/research_interpret.md`：铁律（只用给定数据、每个判断可回溯到依据、口径诚实、区分公司自述与第三方、敢指出不利信号、不给投资建议）+ 严格 JSON 输出格式（one_liner / product_view / industry_view / sharp_risks / data_gaps）。
+- `fundamental/services/research_interpret.py`：
+  - `_build_context()` 把 dashboard 全量数据渲染成紧凑上下文——六大数值主题 + 产品线分部 7 年 × 5 分部 + 财报抽取事实（claim + 逐字引文截断）+ 交叉验证 + 数字冲突 + 口径说明，约 1.8 万字符。
+  - 缓存按 **dashboard 数据指纹**（内容 SHA1，不含抓取时间）失效，落 `data/cache/research_interpret/`；无 live LLM 或失败时降级返回明确 note，不阻断页面。
+  - `GET /api/stock/{symbol}/research-interpret` 只读缓存（首屏不调模型）；`POST ...?force=true` 强制重跑。
+- 财报引文跳转：`research_dashboard.py` 按「报告期 + doc_type=annual_report」反查 `documents.id`，给每条 `report_facts` 补 `doc_id`；前端引文展开区生成 `/document?symbol=X&doc=<id>&q=<引文>&mode=pdf`，阅读器精确跳到对应财报并高亮引文。不改数据库 schema。
+- **已知数据质量隐患**：部分数值主题（ai_creative_supply / rd_spend / hunyuan_version 等）在导入时共用了同一来源（上海证券报·游戏版号），是 `collect_research.py` 按主题首来源匹配的历史bug。不影响解读（prompt 铁律只用数字），但回溯来源时需修正。
+
+---
+
+## 10. 待办 / 扩展
 
 - [x] 确认表结构与页面落点（最终：独立 `pages/company-research.html`，两条链路并行）。
 - [x] 落地 `research_facts` 表 + `ResearchFact` 模型 + 采集脚本 + API。
 - [x] 落地第二条链路：LLM 财报抽取 + 三道闸 + 缓存 + 独立研究页（腾讯样板 74 条）。
 - [x] 落地第三条链路：产品线分部数据四视图（腾讯 2019–2025，35 条）。
+- [x] 落地第四条链路：LLM 产品与行业解读 + 财报引文跳转阅读器 + 两张堆叠走势图柔和配色。
 - [ ] 跑首批腾讯全维度采集，产出 `data/research/00700/*.md`（已先完成用户规模一节）。
 - [ ] 回溯 §4 中 C 源数字到 A/B 源（游戏份额、研发投入、专利数、Sensor Tower 发行商收入）。
 - [ ] 补齐 A 股样例（如贵州茅台：渠道 / 产品结构 / 行业趋势走已有 provider + 统计局 + 艾瑞）。

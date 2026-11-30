@@ -161,6 +161,15 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
                     "uncertain": [], "cross_checks": [], "sources": [],
                     "report_facts": [], "segment_history": []}
         rows = repository.list_research_facts(conn, stock_id)
+        # 财报引文跳转：按「报告期 + 年报」反查 documents.id，供阅读器定位高亮。
+        doc_id_by_period: dict[str, int] = {}
+        for d in repository.fetch_all(
+            conn,
+            "SELECT id, period FROM documents WHERE stock_id = ? "
+            "AND doc_type = 'annual_report' ORDER BY period DESC",
+            (stock_id,),
+        ):
+            doc_id_by_period.setdefault(str(d["period"]), d["id"])
     finally:
         conn.close()
 
@@ -199,6 +208,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
                 "caliber": row["caliber"],
                 "source": row["source_name"],
                 "url": row["source_url"],
+                "doc_id": doc_id_by_period.get(str(row["period"])),
                 "captured_at": row["captured_at"],
             })
             all_sources[(row["source_name"], row["source_url"])] = {

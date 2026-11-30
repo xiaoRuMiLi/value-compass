@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass · 产品·行业研究</title>
   <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
-  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130d">
+  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130e">
   <script src="/static/js/api.js?v=20261130b"></script>
   <script src="/static/js/common.js"></script>
   <script src="/static/js/nav.js?v=20261130b" defer></script>
@@ -15,6 +15,16 @@
     <section class="panel research-hero">
       <h1>产品 · 行业研究</h1>
       <div id="hero-summary" class="hero-summary">加载中…</div>
+    </section>
+
+    <section class="panel interp-panel">
+      <div class="interp-head">
+        <h2>LLM 产品与行业深度解读</h2>
+        <button id="interp-btn" class="interp-btn" type="button">生成产品与行业解读</button>
+      </div>
+      <p class="muted">把本页全部数据（业务结构、用户规模、产品线分部、研报引文、交叉验证、数字冲突）交给 LLM 综合解读，一针见血指出产品竞争力、行业趋势与风险。只使用已入库数据，不编造数字。</p>
+      <div id="interp-status" class="interp-status"></div>
+      <div id="interp-content" class="interp-content"><div class="empty-note">尚无解读。点击右上角按钮生成。</div></div>
     </section>
 
     <section class="panel">
@@ -118,6 +128,6 @@
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/company-research.js?v=20261130d"></script>
+  <script src="/static/js/company-research.js?v=20261130e"></script>
 </body>
 </html>
