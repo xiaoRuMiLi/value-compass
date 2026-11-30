@@ -100,7 +100,9 @@ class ProfitStructureAndMinedEvidenceTest(unittest.TestCase):
             "004012999": 2278.10e8, "004025002": 2248.22e8,
         }
 
-        def fake_rows(symbol: str, report_date: str, report_type: str) -> dict[str, float]:
+        def fake_rows(
+            symbol: str, report_date: str, report_type: str, codes=None
+        ) -> dict[str, float]:
             return current if report_date == "2022-12-31" else previous
 
         with patch.object(me, "_statement_by_code", side_effect=fake_rows):
@@ -369,6 +371,121 @@ class PeriodToDbKeysTest(unittest.TestCase):
     def test_unknown_period_returns_none(self) -> None:
         self.assertIsNone(me._period_to_db_keys("2026-02-28"))  # 非报告期末
         self.assertIsNone(me._period_to_db_keys("bad"))
+
+
+class EvidencePeriodResolutionTest(unittest.TestCase):
+    """年度 FCF 标签在年报未出时须回退到最新季报，否则利润桥/原文全空。"""
+
+    def test_year_without_annual_report_falls_back(self) -> None:
+        with patch.object(me, "_latest_disclosed_period", return_value=("2026-09-30", "Q3")):
+            eff, note = me._resolve_evidence_period("600519.SH", "2026年")
+        self.assertEqual(eff, "2026-09-30")
+        self.assertIn("年报尚未披露", note)
+        self.assertIn("不是全年数", note)
+        # 回退期次必须能被利润桥的库键解析，否则修了口径仍取不到科目
+        self.assertEqual(
+            me._period_to_db_keys(eff), ("2026-09-30", "Q3", "2025-09-30", "Q3")
+        )
+
+    def test_year_with_annual_report_keeps_label(self) -> None:
+        with patch.object(me, "_latest_disclosed_period", return_value=("2025-12-31", "FY")):
+            eff, note = me._resolve_evidence_period("600519.SH", "2025年")
+        self.assertEqual(eff, "2025年")
+        self.assertIsNone(note)
+
+    def test_quarter_label_unchanged(self) -> None:
+        eff, note = me._resolve_evidence_period("600519.SH", "2026Q3")
+        self.assertEqual(eff, "2026Q3")
+        self.assertIsNone(note)
+
+    def test_no_disclosed_period_keeps_label(self) -> None:
+        with patch.object(me, "_latest_disclosed_period", return_value=None):
+            eff, note = me._resolve_evidence_period("999999.SH", "2026年")
+        self.assertEqual(eff, "2026年")
+        self.assertIsNone(note)
+
+    def test_prompt_requires_partial_year_wording(self) -> None:
+        from fundamental.utils.prompts import load_prompt
+
+        text = load_prompt("metric_explanation")
+        self.assertIn("年度口径说明", text)
+        self.assertIn("利润桥与原文的取数期次", text)
+        self.assertIn("不得称「全年」", text)
+
+    def test_fingerprint_ignores_cache_status_field(self) -> None:
+        first = {"报告期": "2026Q3", "cached": False, "生成时间": "t1", "要点": ["a"]}
+        second = {"报告期": "2026Q3", "cached": True, "生成时间": "t2", "要点": ["a"]}
+        self.assertEqual(
+            me._stable_fingerprint_part(first), me._stable_fingerprint_part(second)
+        )
+
+    def test_code_guard_injects_partial_year_wording(self) -> None:
+        note = "2026年年报尚未披露：年度累计值截至2026-09-30（2026Q3），不是全年数；利润桥取Q3。"
+        guarded = me._ensure_period_wording("【变化与归因】\n本期826.09亿元。", note)
+        self.assertTrue(guarded.startswith("【变化与归因】\n数据口径："))
+        self.assertIn("截至2026-09-30", guarded)
+        self.assertIn("本期826.09亿元", guarded)
+        # 模型已写明口径时不重复注入
+        already = "【变化与归因】\n截至2026Q3累计826.09亿元。"
+        self.assertEqual(me._ensure_period_wording(already, note), already)
+
+
+class AShareProfitBridgeTest(unittest.TestCase):
+    """A 股科目与港股完全不同，必须用 A 股代码集取数。"""
+
+    CN_CODES = (
+        "TOTAL_OPERATE_INCOME", "OPERATE_INCOME", "OPERATE_COST", "OPERATE_PROFIT",
+        "TOTAL_PROFIT", "INCOME_TAX", "PARENT_NETPROFIT", "SALE_EXPENSE",
+        "MANAGE_EXPENSE", "RESEARCH_EXPENSE", "FINANCE_EXPENSE",
+    )
+
+    def test_a_share_uses_cn_codes_and_builds_bridge(self) -> None:
+        current = {
+            "TOTAL_OPERATE_INCOME": 1332.84e8,
+            "OPERATE_INCOME": 1309.71e8,
+            "OPERATE_COST": 136.46e8,
+            "OPERATE_PROFIT": 889.8e8,
+            "TOTAL_PROFIT": 890.18e8,
+            "INCOME_TAX": 223.01e8,
+            "PARENT_NETPROFIT": 644.67e8,
+            "SALE_EXPENSE": 48.31e8,
+            "MANAGE_EXPENSE": 53.23e8,
+            "RESEARCH_EXPENSE": 1.48e8,
+            "FINANCE_EXPENSE": -3.67e8,
+        }
+        previous = {
+            "TOTAL_OPERATE_INCOME": 1284.54e8,
+            "OPERATE_INCOME": 1270.0e8,
+            "OPERATE_COST": 120.0e8,
+            "OPERATE_PROFIT": 850.0e8,
+            "TOTAL_PROFIT": 850.5e8,
+            "INCOME_TAX": 210.0e8,
+            "PARENT_NETPROFIT": 610.0e8,
+        }
+
+        def fake_by_code(symbol, report_date, report_type, codes=None):
+            self.assertIsNotNone(codes)
+            self.assertIn("OPERATE_PROFIT", codes)
+            self.assertNotIn("004010999", codes)
+            return dict(current if report_date == "2026-09-30" else previous)
+
+        with patch(
+            "fundamental.utils.symbols.parse_symbol", return_value=("600519", "SH")
+        ), patch.object(me, "_statement_by_code", side_effect=fake_by_code):
+            bridge = me._profit_structure_facts("600519.SH", "2026-09-30")
+
+        self.assertIsNotNone(bridge)
+        assert bridge is not None
+        self.assertIn("SH 市场科目链", bridge["口径"])
+        labels = {row["科目"] for row in bridge["利润桥"]}
+        self.assertIn("营业利润", labels)
+        self.assertIn("利润总额", labels)
+        self.assertIn("归母净利润", labels)
+        self.assertNotIn("经营溢利", labels)
+        ranked = {row["科目"] for row in bridge["关键变化"]}
+        self.assertNotIn("归母净利润", ranked)  # 结果层不作归因候选
+        # 营业利润以下合计 = 利润总额 − 营业利润，由代码算
+        self.assertAlmostEqual(bridge["营业利润以下合计"], 0.38, places=2)
 
 
 class FcfScopeTest(unittest.TestCase):
