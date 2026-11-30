@@ -26,8 +26,9 @@
   const SEG_LABELS = { vas: "增值服务", marketing: "营销服务", fintech: "金融科技及企业服务", other: "其他", total: "合计" };
   const SEG_ORDER = ["vas", "marketing", "fintech", "other"];
   const SEG_COLORS = { vas: "#2563eb", marketing: "#7c3aed", fintech: "#0891b2", other: "#d97706" };
-  // 两张 100% 堆叠走势图专用柔和色（莫兰迪低饱和），避免大面积填色刺眼。
-  const SEG_SOFT_COLORS = { vas: "#8aa6c9", marketing: "#a993b8", fintech: "#7fb0a8", other: "#cbb089" };
+  // 两张 100% 堆叠走势图专用配色：柔和但拉开色相/明度差，四块更易区分又不刺眼。
+  // 蓝 / 紫 / 青绿 / 暖橙，冷暖对比，饱和度适中。
+  const SEG_SOFT_COLORS = { vas: "#5b83c4", marketing: "#9563b0", fintech: "#3f9c8f", other: "#e0a04c" };
   const CONF_LABELS = { high: "高", "medium-high": "中高", medium: "中" };
 
   function esc(v) {
