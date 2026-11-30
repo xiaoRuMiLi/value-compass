@@ -3,20 +3,36 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>value-compass · 产品价格对比</title>
+  <title>value-compass · 产品与研究</title>
   <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
+  <link rel="stylesheet" href="/static/css/research.css?v=20261130a">
   <script src="/static/js/api.js"></script>
   <script src="/static/js/common.js"></script>
   <script src="/static/js/nav.js?v=20261125f" defer></script>
 </head>
 <body>
   <main>
-    <section class="panel">
+    <section class="panel" id="research-panel">
+      <div class="research-head">
+        <h2>用户规模：历史走势与情景预测</h2>
+        <span id="research-meta" class="muted research-meta"></span>
+      </div>
+      <p id="research-note" class="research-note muted">加载中…</p>
+      <div id="research-chart" class="chart research-chart"></div>
+      <div id="research-summary" class="research-grid"></div>
+      <details class="research-sources">
+        <summary>数据来源与口径（点击展开）</summary>
+        <div id="research-sources"></div>
+      </details>
+    </section>
+
+    <section class="panel" id="products-panel">
+      <h2>商品价格 vs 股价</h2>
       <p id="correlation" class="muted"></p>
       <div id="chart" class="chart"></div>
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/products.js"></script>
+  <script src="/static/js/products.js?v=20261130a"></script>
 </body>
 </html>

@@ -141,6 +141,24 @@ class Severity(StrEnum):
     HIGH = "high"
 
 
+class ResearchSourceTier(StrEnum):
+    A = "A"  # 一手官方
+    B = "B"  # 专业数据机构
+    C = "C"  # 二次汇编，须回溯
+
+
+class ResearchFactKind(StrEnum):
+    OBSERVED = "observed"
+    FORECAST = "forecast"
+    DERIVED = "derived"
+
+
+class ResearchConfidence(StrEnum):
+    HIGH = "high"
+    MEDIUM_HIGH = "medium-high"
+    MEDIUM = "medium"
+
+
 @dataclass(frozen=True)
 class Stock:
     code: str
@@ -519,6 +537,29 @@ class IntegrityRecord:
     severity: Optional[Severity] = None
     source: Optional[str] = None
     source_url: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class ResearchFact:
+    """互联网研究事实：必须带出处、口径、时点；预测与已披露事实分开存放。"""
+
+    topic: str
+    metric: str
+    source_name: str
+    source_url: str
+    source_tier: ResearchSourceTier | str
+    confidence: ResearchConfidence | str
+    captured_at: str
+    stock_id: int | None = None
+    value: str | None = None
+    value_num: float | None = None
+    unit: str | None = None
+    period: str | None = None
+    caliber: str | None = None
+    kind: ResearchFactKind | str = ResearchFactKind.OBSERVED
+    scenario: str = ""
+    quote: str | None = None
+    schema_version: int = 1
 
 
 @dataclass(frozen=True)

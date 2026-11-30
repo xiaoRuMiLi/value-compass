@@ -31,6 +31,9 @@
 | `insider_trades.direction` | `buy` / `sell` |
 | `integrity_records.behavior_type` | `positive` / `negative` / `neutral` |
 | `integrity_records.category` | `promise_fulfilled` / `broken_promise` / `violation_guarantee` / `fund_occupation` / `penalty` / `inquiry` / `financial_restatement` / `misleading_disclosure` / `honest_operation` / `other` |
+| `research_facts.source_tier` | `A`（一手官方）/ `B`（专业数据机构）/ `C`（二次汇编，须回溯）。`D` 社交/论坛只作线索，不落库 |
+| `research_facts.kind` | `observed`（已披露事实）/ `forecast`（模型预测）/ `derived`（由已披露数据推导） |
+| `research_facts.confidence` | `high` / `medium-high` / `medium`（与 source_tier A/B/C 对应；`forecast` 类按预测确定性下调为 `medium`） |
 
 ## 3. 表结构
 
@@ -692,6 +695,39 @@ CREATE TABLE integrity_records (
 );
 ```
 
+### research_facts
+
+互联网研究事实库：只存**带出处、带口径、带时点**的可比较事实，来源分级与采集规则见
+[RESEARCH_SOURCES.md](RESEARCH_SOURCES.md)。`value` 保留原始文本（兼容枚举/区间），
+`value_num` 供绘图与计算；`kind`/`scenario` 让同一指标的历史值与多情景预测并列共存。
+`stock_id` 为空表示行业/市场级事实。
+
+```sql
+CREATE TABLE research_facts (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER REFERENCES stocks(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL,          -- user_metrics_history / product_mix / competition / industry_trend ...
+  metric TEXT NOT NULL,         -- wechat_combined_mau / qq_mobile_mau / fee_vas_subscriptions ...
+  value TEXT,                   -- 原始文本（枚举/区间也可容纳）
+  value_num REAL,               -- 数值化副本，供绘图/计算；非数值事实留空
+  unit TEXT,                    -- 百万人(mn) / 亿元 / % / 件 ...
+  period TEXT,                  -- 2025Q4 / 2025-12-31 / 2025 全年
+  caliber TEXT,                 -- 统计口径：合并账户 / 单 App / 去重集团 ...
+  kind TEXT NOT NULL DEFAULT 'observed',
+  scenario TEXT NOT NULL DEFAULT '',  -- forecast 的情景名：logistic / linear
+  source_name TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  source_tier TEXT NOT NULL,
+  quote TEXT,                   -- 原文引文（可空）
+  confidence TEXT NOT NULL,
+  captured_at TEXT NOT NULL,    -- ISO-8601 UTC
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (stock_id, topic, metric, period, source_url, scenario)
+);
+CREATE INDEX idx_research_facts_stock_topic
+  ON research_facts (stock_id, topic, period);
+```
+
 ### sync_state
 
 ```sql
@@ -718,3 +754,5 @@ CREATE TABLE sync_state (
 6. `valuations` 存逐日 PE/PB/PS，历史分位在分析层由全序列计算，不落库。
 7. 评分、估值、回报、大师研判、行业对比均实时计算，不落库。
 8. `integrity_records` 用文字描述正负面道德行为。
+9. `research_facts` 的 `value`（文本）与 `value_num`（数值）并存：口径差异写进 `caliber` 并列展示，
+   不合并、不覆盖；预测与设计口径用 `kind`/`scenario` 区分，不和已披露事实混为一条。

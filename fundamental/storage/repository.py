@@ -6,7 +6,7 @@ import json
 import sqlite3
 from typing import Any, Iterable, Optional, Sequence
 
-from fundamental.models import Market, Stock
+from fundamental.models import Market, ResearchFact, Stock
 
 
 def get_stock_id(conn: sqlite3.Connection, code: str, market: Market | str) -> Optional[int]:
@@ -222,3 +222,55 @@ def get_report_digest(
         "failed_segments": row["failed_segments"],
         "generated_at": row["generated_at"],
     }
+
+
+# ===== 互联网研究事实库 =====
+
+_RESEARCH_FACT_COLUMNS = (
+    "stock_id", "topic", "metric", "value", "value_num", "unit", "period",
+    "caliber", "kind", "scenario", "source_name", "source_url", "source_tier",
+    "quote", "confidence", "captured_at", "schema_version",
+)
+
+
+def save_research_fact(conn: sqlite3.Connection, fact: ResearchFact) -> None:
+    """按 (stock_id, topic, metric, period, source_url, scenario) 覆盖写入。
+
+    用 UPDATE-then-INSERT 而非 ON CONFLICT：stock_id/period 允许为空，
+    SQLite 的 UNIQUE 把 NULL 视为互不相同，ON CONFLICT 无法命中这类行。
+    `IS ?` 让 NULL 也能精确匹配，保证行业级事实同样幂等。
+    """
+    values = (
+        fact.stock_id, fact.topic, fact.metric, fact.value, fact.value_num,
+        fact.unit, fact.period, fact.caliber, str(fact.kind), fact.scenario,
+        fact.source_name, fact.source_url, fact.source_tier, fact.quote,
+        str(fact.confidence), fact.captured_at, fact.schema_version,
+    )
+    assignments = ", ".join(f"{col} = ?" for col in _RESEARCH_FACT_COLUMNS)
+    updated = conn.execute(
+        f"""UPDATE research_facts SET {assignments}
+            WHERE stock_id IS ? AND topic = ? AND metric = ?
+              AND period IS ? AND source_url = ? AND scenario = ?""",
+        values + (fact.stock_id, fact.topic, fact.metric, fact.period,
+                  fact.source_url, fact.scenario),
+    )
+    if updated.rowcount:
+        return
+    placeholders = ", ".join("?" for _ in _RESEARCH_FACT_COLUMNS)
+    conn.execute(
+        f"INSERT INTO research_facts ({', '.join(_RESEARCH_FACT_COLUMNS)}) VALUES ({placeholders})",
+        values,
+    )
+
+
+def list_research_facts(
+    conn: sqlite3.Connection, stock_id: int, topic: str | None = None
+) -> list[dict[str, Any]]:
+    """读回研究事实（存储行 DTO），供 web 层聚合。"""
+    sql = "SELECT * FROM research_facts WHERE stock_id = ?"
+    params: list[Any] = [stock_id]
+    if topic:
+        sql += " AND topic = ?"
+        params.append(topic)
+    sql += " ORDER BY metric, period, scenario"
+    return [dict(row) for row in conn.execute(sql, params)]

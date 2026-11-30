@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fundamental.utils import paths
 
-SCHEMA_VERSION = 9  # 8→9: report_digest（当期财报要点库，当前页按需全读后落库复用）
+SCHEMA_VERSION = 10  # 9→10: research_facts（互联网研究事实库，带出处/口径/时点）
 
 _EXTRACTED_FINANCIAL_DDL = """
 CREATE TABLE IF NOT EXISTS extracted_financial_items (
@@ -71,6 +71,32 @@ CREATE INDEX IF NOT EXISTS idx_report_digest_lookup
   ON report_digest(symbol, period);
 """
 
+_RESEARCH_FACTS_DDL = """
+CREATE TABLE IF NOT EXISTS research_facts (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER REFERENCES stocks(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  value TEXT,
+  value_num REAL,
+  unit TEXT,
+  period TEXT,
+  caliber TEXT,
+  kind TEXT NOT NULL DEFAULT 'observed',
+  scenario TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  source_tier TEXT NOT NULL,
+  quote TEXT,
+  confidence TEXT NOT NULL,
+  captured_at TEXT NOT NULL,
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (stock_id, topic, metric, period, source_url, scenario)
+);
+CREATE INDEX IF NOT EXISTS idx_research_facts_stock_topic
+  ON research_facts (stock_id, topic, period);
+"""
+
 _MIGRATIONS = {
     1: ["ALTER TABLE snapshots ADD COLUMN pct_change REAL;"],
     2: [
@@ -97,6 +123,7 @@ _MIGRATIONS = {
     ],
     7: [_METRIC_EXPLANATION_CACHE_DDL],
     8: [_REPORT_DIGEST_DDL],
+    9: [_RESEARCH_FACTS_DDL],
 }
 
 

@@ -530,3 +530,29 @@ CREATE TABLE IF NOT EXISTS report_digest (
 );
 CREATE INDEX IF NOT EXISTS idx_report_digest_lookup
   ON report_digest(symbol, period);
+
+-- 互联网研究事实库：事实必须带出处/口径/时点；来源分级见 RESEARCH_SOURCES.md。
+-- value 保留原文文本，value_num 供绘图；kind/scenario 让历史与多情景预测并列。
+CREATE TABLE research_facts (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER REFERENCES stocks(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  value TEXT,
+  value_num REAL,
+  unit TEXT,
+  period TEXT,
+  caliber TEXT,
+  kind TEXT NOT NULL DEFAULT 'observed',
+  scenario TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  source_tier TEXT NOT NULL,
+  quote TEXT,
+  confidence TEXT NOT NULL,
+  captured_at TEXT NOT NULL,
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (stock_id, topic, metric, period, source_url, scenario)
+);
+CREATE INDEX idx_research_facts_stock_topic
+  ON research_facts (stock_id, topic, period);

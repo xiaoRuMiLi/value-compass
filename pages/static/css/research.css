@@ -1,0 +1,101 @@
+/* 产品页「研究数据」板块：用户规模历史/预测与来源标注 */
+
+.research-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.research-head h2 {
+  margin: 0 0 8px;
+}
+
+.research-meta {
+  font-size: 12px;
+}
+
+.research-note {
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-left: 3px solid #94a3b8;
+  border-radius: 4px;
+}
+
+.research-chart {
+  height: 440px;
+}
+
+.research-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 14px 0 6px;
+}
+
+.research-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 12px;
+  background: #fff;
+}
+
+.research-card .label {
+  font-size: 12px;
+  color: #6b7280;
+  margin-bottom: 6px;
+}
+
+.research-card .value {
+  font-size: 20px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.research-card .sub {
+  font-size: 12px;
+  color: #4b5563;
+  margin-top: 4px;
+}
+
+.research-card .sub.down {
+  color: #16a34a;
+}
+
+.research-card .sub.up {
+  color: #dc2626;
+}
+
+.research-sources {
+  margin-top: 14px;
+  font-size: 12px;
+}
+
+.research-sources summary {
+  cursor: pointer;
+  color: #2563eb;
+  margin-bottom: 8px;
+}
+
+.tier {
+  display: inline-block;
+  min-width: 18px;
+  text-align: center;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tier-A { background: #dcfce7; color: #166534; }
+.tier-B { background: #dbeafe; color: #1e40af; }
+.tier-C { background: #fef3c7; color: #92400e; }
+
+.research-sources a {
+  color: #2563eb;
+  word-break: break-all;
+}

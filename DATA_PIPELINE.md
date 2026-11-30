@@ -6,6 +6,7 @@
 - 数据库表结构：[SCHEMA.md](SCHEMA.md)
 - 字段口径约定：[CONVENTIONS.md](CONVENTIONS.md)
 - 开发与扩展：[EXTENDING.md](EXTENDING.md)
+- 财报之外的互联网研究数据（产品/行业页）：[RESEARCH_SOURCES.md](RESEARCH_SOURCES.md)
 
 ---
 

@@ -493,4 +493,6 @@ providers 取数 → models 归一化 → storage 入库/存档 → analysis 计
 - [ROADMAP.md](ROADMAP.md)：里程碑路线。
 - [PROGRESS.md](PROGRESS.md)：工作单元与进度表。
 - [EXTENDING.md](EXTENDING.md)：扩展操作手册。
+- [DATA_PIPELINE.md](DATA_PIPELINE.md)：结构化财报数据抓取与 PDF 原文抽取手册。
+- [RESEARCH_SOURCES.md](RESEARCH_SOURCES.md)：财报之外的互联网研究数据源手册（产品/行业页）。
 - [ADR/ADR-001-llm-provider-abstraction.md](ADR/ADR-001-llm-provider-abstraction.md)：大模型接入的架构决策记录。

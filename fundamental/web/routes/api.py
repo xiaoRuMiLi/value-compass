@@ -685,3 +685,64 @@ def get_products(symbol: str) -> list[dict[str, Any]]:
 @router.get("/stock/{symbol}/price-compare")
 def get_price_compare(symbol: str, product: str | None = None) -> dict[str, Any]:
     return price_compare(symbol, product)
+
+
+@router.get("/stock/{symbol}/research-facts")
+def get_research_facts(
+    symbol: str, topic: str = "user_metrics_history"
+) -> dict[str, Any]:
+    """产品页研究数据：历史序列 + 多情景预测 + 出处清单。
+
+    聚合 DTO（services → web 边界），所有事实来自 research_facts 表；
+    无数据时返回空结构，由前端显示「未找到可靠来源」，不返回假 0。
+    """
+    conn = db.init_db()
+    try:
+        stock_id = _resolve_stock(conn, symbol)
+        rows = repository.list_research_facts(conn, stock_id, topic)
+    finally:
+        conn.close()
+
+    if not rows:
+        return {"topic": topic, "unit": "", "caliber": "", "captured_at": "",
+                "series": {}, "forecast": [], "sources": []}
+
+    series: dict[str, list[dict[str, Any]]] = {}
+    forecast_points: dict[str, dict[str, Any]] = {}
+    sources: dict[tuple[str, str], dict[str, Any]] = {}
+    forecast_note = ""
+    for row in rows:
+        key = (row["source_name"], row["source_url"])
+        sources.setdefault(key, {
+            "tier": row["source_tier"], "name": row["source_name"],
+            "url": row["source_url"], "confidence": row["confidence"],
+        })
+        if row["kind"] == "forecast":
+            if not forecast_note:
+                forecast_note = row["caliber"] or ""
+            point = forecast_points.setdefault(row["period"], {"period": row["period"]})
+            point[row["scenario"] or "base"] = row["value_num"]
+        elif row["kind"] == "observed":
+            series.setdefault(row["metric"], []).append({
+                "period": row["period"],
+                "value": row["value_num"],
+                "tier": row["source_tier"],
+                "confidence": row["confidence"],
+                "source": row["source_name"],
+                "url": row["source_url"],
+            })
+
+    for points in series.values():
+        points.sort(key=lambda item: item["period"] or "")
+    forecast = [forecast_points[key] for key in sorted(forecast_points)]
+    return {
+        "topic": topic,
+        "unit": rows[0]["unit"] or "",
+        "caliber": next((r["caliber"] for r in rows if r["kind"] == "observed"), "") or "",
+        "forecast_note": forecast_note,
+        "captured_at": rows[0]["captured_at"] or "",
+        "series": series,
+        "forecast": forecast,
+        "forecast_target": next((r["metric"] for r in rows if r["kind"] == "forecast"), ""),
+        "sources": list(sources.values()),
+    }

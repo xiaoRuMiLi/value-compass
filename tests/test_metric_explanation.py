@@ -250,7 +250,7 @@ class DbCacheTest(unittest.TestCase):
 
         conn = db.connect(self.db_path)
         try:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 9)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
             names = [row[1] for row in conn.execute("PRAGMA table_info(metric_explanation_cache)")]
             self.assertIn("cache_key", names)
             self.assertIn("summary", names)
