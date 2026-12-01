@@ -296,6 +296,94 @@
     }
   }
 
+  // ===== LLM 业务树拆解：分部 → 子业务 → 生意模式/发展势头 =====
+  function renderBusinessTree(result) {
+    const node = document.getElementById("btree-content");
+    const status = document.getElementById("btree-status");
+    if (!node) return;
+    if (!result || !result.available || !result.content) {
+      node.innerHTML = `<div class="empty-note">${esc(result?.note || "尚无业务拆解。")}</div>`;
+      return;
+    }
+    const c = result.content;
+    const refs = result.refs || {};
+
+    // 引用编号 → 可展开的引文/指标，财报引文附跳转链接。
+    const evHtml = (ev) => (ev || []).map((ref) => {
+      const r = refs[ref];
+      if (!r) return `<span class="btree-ref">${esc(ref)}</span>`;
+      if (r.kind === "fact") {
+        const jump = r.doc_id
+          ? `<a class="rf-jump" href="/document?symbol=${encodeURIComponent(symbol)}&doc=${r.doc_id}&q=${encodeURIComponent(r.quote || "")}&mode=pdf" target="_blank" rel="noopener">跳到财报 ↗</a>`
+          : "";
+        return `<details class="btree-ref"><summary>${esc(ref)} · ${esc(r.period || "")} · ${esc(CONF_LABELS[r.confidence] || r.confidence || "引文")}</summary>
+          <div class="btree-ref-body"><div class="btree-ref-claim">${esc(r.claim || "")}</div>
+          <blockquote>${esc(r.quote || "")}</blockquote>
+          <div class="rf-src">${esc(r.source || "")} ${jump}</div></div></details>`;
+      }
+      const val = r.text != null ? `${r.text}${r.unit || ""}` : "-";
+      return `<details class="btree-ref"><summary>${esc(ref)} · ${esc(r.label || "")}</summary>
+        <div class="btree-ref-body"><div class="btree-ref-claim">${esc(val)} ${esc(r.period || "")}</div>
+        <div class="rf-src">${esc(r.source || "")}${r.caliber ? " · 口径：" + esc(r.caliber) : ""}
+        ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">来源 ↗</a>` : ""}</div></div></details>`;
+    }).join("");
+
+    const confTag = (v) => `<span class="btree-conf conf-${esc(v || "medium")}">${esc(({ high: "高", "medium-high": "中高", medium: "中", low: "低" })[v] || v || "中")}</span>`;
+    const pointList = (arr, cls) => (arr || []).map((x) =>
+      `<div class="btree-point"><div class="bp-text">${esc(x.point || "")}</div><div class="bp-ev">依据：${evHtml(x.evidence)}</div></div>`
+    ).join("");
+
+    let html = `<div class="btree-one">${esc(c.one_liner || "")}</div>`;
+    for (const seg of (c.segments || [])) {
+      const children = (seg.children || []).map((ch) => `
+        <div class="btree-child">
+          <div class="btree-child-head"><span class="btree-child-name">${esc(ch.name || "")}</span>${confTag(ch.confidence)}</div>
+          <div class="btree-child-row"><span class="btree-k">生意模式</span><span class="btree-v">${esc(ch.business_model || "-")}</span></div>
+          <div class="btree-child-row"><span class="btree-k">发展势头</span><span class="btree-v">${esc(ch.momentum || "-")}</span></div>
+          <div class="btree-ev"><span class="btree-ev-label">依据</span>${evHtml(ch.evidence)}</div>
+        </div>`).join("");
+      html += `<details class="btree-seg" open>
+        <summary><span class="btree-seg-name">${esc(seg.name || "")}</span>
+          ${seg.revenue_share ? `<span class="btree-share">收入占比 ${esc(seg.revenue_share)}</span>` : ""}
+          <span class="btree-seg-count">${(seg.children || []).length} 个子业务</span></summary>
+        <div class="btree-seg-body">
+          <div class="btree-summary">${esc(seg.summary || "")}</div>
+          <div class="btree-ev"><span class="btree-ev-label">分部依据</span>${evHtml(seg.evidence)}</div>
+          <div class="btree-children">${children || '<div class="empty-note">未拆出子业务</div>'}</div>
+        </div>
+      </details>`;
+    }
+    if ((c.cross_checks || []).length) {
+      html += `<div class="btree-section"><h4>跨业务勾稽与结构洞察</h4>${pointList(c.cross_checks)}</div>`;
+    }
+    if ((c.sharp_risks || []).length) {
+      html += `<div class="btree-section btree-risks"><h4>一针见血的风险与疑点</h4>${pointList(c.sharp_risks)}</div>`;
+    }
+    if ((c.data_gaps || []).length) {
+      html += `<div class="btree-section btree-gaps"><h4>本次数据缺口</h4><ul>${(c.data_gaps || []).map((g) => `<li>${esc(g)}</li>`).join("")}</ul></div>`;
+    }
+    html += `<div class="interp-note">${result.from_cache ? "复用缓存（数据指纹未变）" : "本次生成"} · 数据指纹 ${esc(result.fingerprint || "-")} · 引用编号 M=数值指标 / F=财报原文引文；LLM 只使用本页已入库数据，不编造数字；拆解不构成投资建议。</div>`;
+    node.innerHTML = html;
+    if (status) status.textContent = "";
+  }
+
+  async function triggerBusinessTree() {
+    const btn = document.getElementById("btree-btn");
+    const status = document.getElementById("btree-status");
+    if (!btn || !status) return;
+    btn.disabled = true;
+    status.textContent = "正在汇总业务结构数据并调用 LLM 拆解（约 10~30 秒）…";
+    try {
+      const result = await postJSON(`/api/stock/${encodeURIComponent(symbol)}/business-tree?force=true`, {});
+      renderBusinessTree(result);
+      if (!result.available) status.textContent = result.note || "拆解未生成";
+    } catch (e) {
+      status.textContent = "拆解失败：" + (e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function renderCrossChecks(checks) {
     const node = document.getElementById("cross-checks");
     if (!node) return;
@@ -481,15 +569,21 @@
       if (hero) hero.textContent = "研究数据加载失败：" + (e.message || e);
       console.error("研究页加载失败", e);
     }
-    // 解读走独立请求：首屏只读缓存，不阻塞主数据面板。
+    // 解读/业务树走独立请求：首屏只读缓存，不阻塞主数据面板。
     try {
       const interp = await getJSON(`/api/stock/${encodeURIComponent(symbol)}/research-interpret`);
       if (interp.available) renderInterpret(interp);
     } catch (_) { /* 解读缓存不可用时保持空态，不影响主面板 */ }
+    try {
+      const bt = await getJSON(`/api/stock/${encodeURIComponent(symbol)}/business-tree`);
+      if (bt.available) renderBusinessTree(bt);
+    } catch (_) { /* 业务树缓存不可用时保持空态 */ }
     const btn = document.getElementById("extract-btn");
     if (btn) btn.addEventListener("click", triggerExtract);
     const ibtn = document.getElementById("interp-btn");
     if (ibtn) ibtn.addEventListener("click", triggerInterpret);
+    const btreeBtn = document.getElementById("btree-btn");
+    if (btreeBtn) btreeBtn.addEventListener("click", triggerBusinessTree);
   }
 
   init();

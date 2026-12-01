@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass · 产品·行业研究</title>
   <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
-  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130e">
+  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130g">
   <script src="/static/js/api.js?v=20261130b"></script>
   <script src="/static/js/common.js"></script>
   <script src="/static/js/nav.js?v=20261130b" defer></script>
@@ -32,6 +32,14 @@
       <p class="muted">公司靠什么挣钱：分部收入占比与关键投入。金额来自公司业绩公告，占比由同一公告的分部金额计算。</p>
       <div id="revenue-chart" class="chart chart-sm"></div>
       <div id="business-cards" class="metric-grid"></div>
+
+      <div class="btree-head">
+        <h3>LLM 业务树拆解：每个子业务怎么挣钱</h3>
+        <button id="btree-btn" class="btree-btn" type="button">拆解公司业务</button>
+      </div>
+      <p class="muted">把分部数据、财报引文与已入库指标交给 LLM，逐层拆成「分部 → 子业务 → 生意模式 / 发展势头」。每条判断挂引用编号（M 为数值指标、F 为财报原文引文），可展开核对引文并跳转到财报原文高亮。只使用已入库数据，不编造数字。</p>
+      <div id="btree-status" class="btree-status"></div>
+      <div id="btree-content" class="btree-content"><div class="empty-note">尚无拆解。点击右上角按钮生成。</div></div>
     </section>
 
     <section class="panel">
@@ -128,6 +136,6 @@
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/company-research.js?v=20261130f"></script>
+  <script src="/static/js/company-research.js?v=20261130g"></script>
 </body>
 </html>

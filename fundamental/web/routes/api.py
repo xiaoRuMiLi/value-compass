@@ -796,3 +796,26 @@ def post_research_interpret(symbol: str, force: bool = False) -> dict[str, Any]:
     from fundamental.services.research_interpret import interpret
 
     return interpret(symbol, force=force)
+
+
+@router.get("/stock/{symbol}/business-tree")
+def get_business_tree(symbol: str) -> dict[str, Any]:
+    """生意模式业务树拆解：只读取缓存，不触发模型调用（页面首屏快）。"""
+    from fundamental.services.business_tree import load_cached
+
+    cached = load_cached(symbol)
+    if cached is None:
+        return {"symbol": symbol, "available": False, "content": None, "refs": {},
+                "note": "尚未生成业务拆解，点击「拆解公司业务」按钮。", "from_cache": False}
+    return cached
+
+
+@router.post("/stock/{symbol}/business-tree")
+def post_business_tree(symbol: str, force: bool = False) -> dict[str, Any]:
+    """触发 LLM 把公司业务拆成 分部→子业务→生意模式/发展势头 的树。
+
+    数据指纹未变时复用缓存，force=true 强制重跑。
+    """
+    from fundamental.services.business_tree import breakdown
+
+    return breakdown(symbol, force=force)
