@@ -108,11 +108,11 @@ def _claim_numbers_in_quote(claim: str, quote: str) -> bool:
     return True
 
 
-def _extract_one_segment(segment: dict[str, str], doc: dict[str, Any]) -> list[dict[str, Any]]:
+def _extract_one_segment(segment: dict[str, str], doc: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
     """对单段调用 LLM 抽取；返回经核验的事实列表。"""
     system = load_prompt("research_report_extract")
     header = (
-        f"公司：腾讯控股（00700.HK）\n"
+        f"公司：{symbol}\n"
         f"报告期：{doc['period']}\n"
         f"报告类型：{doc['doc_type']}\n"
         f"报告标题：{doc['title']}\n"
@@ -223,7 +223,7 @@ def extract_report_facts(
             # 跳过纯表格/目录类无正文分段，节省调用
             if len(re.sub(r"\s+", "", segment["text"])) < 120:
                 continue
-            all_facts.extend(_extract_one_segment(segment, doc))
+            all_facts.extend(_extract_one_segment(segment, doc, symbol))
 
     # 去重：同 dimension + claim 只保留可信度最高的一条
     dedup: dict[tuple[str, str], dict[str, Any]] = {}

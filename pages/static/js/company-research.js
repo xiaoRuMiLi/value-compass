@@ -17,6 +17,11 @@
     ai_miniapp_devs: "AI小程序开发者", ai_npc_dau: "AI NPC日活", ai_npc_users: "AI NPC用户",
     iaa_game_mau: "IAA小游戏月活", app_mau_wechat: "微信App月活", app_mau_alipay: "支付宝App月活",
     app_mau_douyin: "抖音App月活", app_mau_taobao: "淘宝App月活",
+    // 阿里指标
+    ali_88vip_members: "88VIP会员数", cloud_share_gartner_iaas: "阿里云IaaS份额(Gartner)",
+    cloud_share_omdia_infra: "阿里云基础设施份额(Omdia)", cloud_share_boyan_allcloud: "阿里云全口径份额(博研)",
+    ali_ai_product_revenue_quarterly_yi: "AI产品季度收入", ali_ai_revenue_arr_yi: "AI产品年化收入(ARR)",
+    ali_cloud_external_growth_q4: "云外部收入增速",
   };
   const DIM_LABELS = {
     business_model: "生意模式", product_mix: "产品与产品线", ecosystem: "生态与入口",
@@ -60,16 +65,35 @@
     </div>`;
   }
 
-  // ===== 产品线三视图 =====
+  // ===== 产品线三视图（数据驱动，兼容腾讯毛利口径与阿里 EBITA 口径）=====
   let _segmentRows = [];
+  let _profile = null;
   let _charts = {};
+  const PALETTE = ["#2563eb", "#7c3aed", "#0891b2", "#d97706", "#059669", "#db2777"];
+  const SOFT_PALETTE = ["#5b83c4", "#9563b0", "#3f9c8f", "#e0a04c", "#4fb89a", "#d17ba8"];
   function segChart(id) {
     if (!_charts[id]) _charts[id] = echarts.init(document.getElementById(id));
     return _charts[id];
   }
+  const SEG_DEFAULT = {
+    profit_field: "gross_profit", profit_margin_field: "gross_margin",
+    profit_share_field: "gross_share", profit_label: "毛利", margin_label: "毛利率",
+    order: ["vas", "marketing", "fintech", "other"], labels: {},
+  };
+  function segOrder() { return _profile?.order?.length ? _profile.order : SEG_DEFAULT.order; }
+  function segLabel(seg) { return _profile?.labels?.[seg] || SEG_LABELS[seg] || seg; }
+  function segColor(seg) {
+    const i = segOrder().indexOf(seg);
+    return SEG_COLORS[seg] || PALETTE[((i < 0 ? 0 : i) % PALETTE.length)];
+  }
+  function segSoftColor(seg) {
+    const i = segOrder().indexOf(seg);
+    return SEG_SOFT_COLORS[seg] || SOFT_PALETTE[((i < 0 ? 0 : i) % SOFT_PALETTE.length)];
+  }
 
-  function renderSegments(rows, note) {
+  function renderSegments(rows, note, profile) {
     _segmentRows = rows || [];
+    _profile = profile || SEG_DEFAULT;
     if (!_segmentRows.length) return;
     const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
     const yearSelect = document.getElementById("seg-year");
@@ -85,10 +109,28 @@
       src.textContent = `来源：${s.source} · ${s.tier}级 · ${s.confidence}`;
     }
 
+    // 利润贡献占比走势图：仅当披露可比的正值占比字段时显示（腾讯 gross_share）；
+    // 阿里 EBITA 有负值且分部间抵消，占比失真，隐藏该图并在标题说明。
+    const shareField = _profile.profit_share_field;
+    // 隐藏标题、说明与图三者，避免只藏图留下空标题。
+    for (const hid of ["seg-profitshare-title", "seg-profitshare-hint", "seg-profitshare-trend"]) {
+      const el = document.getElementById(hid);
+      if (el) el.style.display = shareField ? "" : "none";
+    }
+    const pshTitle = document.getElementById("seg-profitshare-title");
+    if (pshTitle && shareField) pshTitle.textContent = `各产品线${_profile.profit_label}贡献占比走势（${_profile.profit_label}口径，%）`;
+
+    // 图标题按口径动态更新
+    const profitPieTitle = document.getElementById("seg-profit-title");
+    if (profitPieTitle) profitPieTitle.textContent = `各产品线${_profile.profit_label}（${_profile.profit_label === "毛利" ? "毛利口径" : "非 GAAP 口径"}）`;
+    const marginTitle = document.getElementById("seg-margin-title");
+    if (marginTitle) marginTitle.textContent = `各产品线${_profile.margin_label}走势（%）`;
+
+
     yearSelect.onchange = () => renderSegYear();
     renderSegYear();
     renderShareTrend("seg-revshare-trend", "revenue_share", "收入占比");
-    renderShareTrend("seg-profitshare-trend", "gross_share", "利润贡献占比（毛利口径）");
+    if (shareField) renderShareTrend("seg-profitshare-trend", shareField, `${_profile.profit_label}占比`);
     renderSegGrowth();
     renderSegMargin();
     renderSegInsight();
@@ -98,48 +140,73 @@
     const year = document.getElementById("seg-year").value;
     const rowsBySeg = {};
     for (const r of _segmentRows) if (r.period === year && r.segment !== "total_revenue") rowsBySeg[r.segment] = r;
-    const items = SEG_ORDER.map((seg) => {
+    const items = segOrder().map((seg) => {
       const r = rowsBySeg[`${seg}_revenue`];
-      return r ? { seg, revenue: r.revenue, grossShare: r.gross_share, margin: r.gross_margin } : null;
+      return r ? {
+        seg, revenue: r.revenue,
+        profitShare: r[_profile.profit_share_field],
+        profit: r[_profile.profit_field],
+      } : null;
     }).filter(Boolean);
 
-    const pie = (data, valueKey, name, unit) => {
+    const pie = (data, valueKey, name, unit, formatter) => {
       segChart(name).setOption({
         animation: false,
         tooltip: {
           trigger: "item",
-          formatter: (p) => `${p.name}<br/>${esc(p.seriesName)}：${Number(p.value).toFixed(1)}${unit}（${p.percent}%）`,
+          formatter: formatter || ((p) => `${p.name}<br/>${esc(p.seriesName)}：${Number(p.value).toFixed(1)}${unit}（${p.percent}%）`),
         },
         legend: { bottom: 0, type: "scroll" },
         series: [{
           name, type: "pie", radius: ["40%", "70%"], center: ["50%", "44%"],
           label: { formatter: "{b}\n{d}%", fontSize: 11 },
           data: data.map((d) => ({
-            name: SEG_LABELS[d.seg] || d.seg,
-            value: d[valueKey],
-            itemStyle: { color: SEG_COLORS[d.seg] },
+            name: segLabel(d.seg), value: d[valueKey],
+            itemStyle: { color: segColor(d.seg) },
           })),
         }],
       }, true);
     };
     pie(items, "revenue", "seg-share-chart", "%");
-    pie(items.filter((d) => d.grossShare != null), "grossShare", "seg-profit-chart", "%");
+
+    // 利润饼图：腾讯用 gross_share 正值占比；阿里 EBITA 有负值，改画横向柱状图（绝对值可直接读）。
+    if (_profile.profit_share_field) {
+      pie(items.filter((d) => d.profitShare != null), "profitShare", "seg-profit-chart", "%");
+    } else {
+      const withProfit = items.filter((d) => d.profit != null);
+      segChart("seg-profit-chart").setOption({
+        animation: false,
+        tooltip: { trigger: "axis", formatter: (p) => `${p[0].name}<br/>${_profile.profit_label}：${Number(p[0].value).toFixed(0)} 百万元` },
+        grid: { left: 100, right: 40, top: 16, bottom: 30 },
+        xAxis: { type: "value", name: "百万元" },
+        yAxis: { type: "category", data: withProfit.map((d) => segLabel(d.seg)).reverse() },
+        series: [{
+          type: "bar", name: _profile.profit_label,
+          data: withProfit.map((d) => ({
+            value: d.profit,
+            itemStyle: { color: d.profit < 0 ? "#dc2626" : segColor(d.seg) },
+          })).reverse(),
+          label: { show: true, position: "right", formatter: (p) => Number(p.value).toFixed(0) },
+        }],
+      }, true);
+    }
   }
 
   // 100% 堆叠面积图：各产品线贡献占比随时间的此消彼长。
   function renderShareTrend(chartId, field, metricLabel) {
     const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
-    const series = SEG_ORDER.map((seg) => {
+    const series = segOrder().map((seg) => {
       const byYear = {};
       for (const r of _segmentRows) {
         if (r.segment === `${seg}_revenue` && r[field] != null) byYear[r.period] = r[field];
       }
       return {
-        name: SEG_LABELS[seg], type: "line", stack: "share",
+        name: segLabel(seg), type: "line", stack: "share",
         areaStyle: { opacity: 0.8 }, showSymbol: true, symbolSize: 4,
-        lineStyle: { width: 1, color: SEG_SOFT_COLORS[seg] },
-        itemStyle: { color: SEG_SOFT_COLORS[seg] },
+        lineStyle: { width: 1, color: segSoftColor(seg) },
+        itemStyle: { color: segSoftColor(seg) },
         data: years.map((y) => byYear[y] ?? null),
+        markLine: breakMarkLine(),
       };
     });
     segChart(chartId).setOption({
@@ -147,67 +214,125 @@
       tooltip: {
         trigger: "axis",
         formatter: (params) => {
+          const year = String(params[0]?.axisValue || "").replace(/^FY/, "");
           const lines = [`<strong>${esc(params[0]?.axisValue || "")}</strong>`];
           params.forEach((p) => {
             if (p.value != null) lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(1)}%`);
           });
+          const brk = (_profile?.arch_breaks || []).find((b) => b.period === year);
+          if (brk) lines.push(`<br/><span style="color:#b45309;font-size:11px">⚠ ${esc(brk.note)}</span>`);
           return lines.join("<br/>");
         },
       },
       legend: { data: series.map((s) => s.name), top: 0 },
       grid: { left: 50, right: 20, top: 40, bottom: 36 },
-      xAxis: { type: "category", data: years, boundaryGap: false },
+      xAxis: { type: "category", data: years.map((y) => `FY${y}`), boundaryGap: false },
       yAxis: { type: "value", name: "%", min: 0, max: 100, interval: 20 },
       series,
     }, true);
   }
 
+  // 口径断点竖线：跨架构年份画红虚线，鼠标提示说明重组内容。
+  function breakMarkLine() {
+    const breaks = _profile?.arch_breaks || [];
+    if (!breaks.length) return undefined;
+    return {
+      symbol: "none", silent: true,
+      label: { show: true, formatter: "口径断点", position: "insideEndTop", fontSize: 10, color: "#b45309" },
+      lineStyle: { color: "#f59e0b", type: "dashed", width: 1.5 },
+      data: breaks.map((b) => ({ xAxis: `FY${b.period}`, name: b.note })),
+    };
+  }
+
   function renderSegGrowth() {
     const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
-    const series = SEG_ORDER.map((seg) => {
+    const series = segOrder().map((seg) => {
       const points = _segmentRows.filter((r) => r.segment === `${seg}_revenue` && r.revenue != null);
-      const byYear = Object.fromEntries(points.map((p) => [p.period, p.revenue / 100])); // 百万元→亿元
+      const byYear = Object.fromEntries(points.map((p) => [p.period, p]));
       return {
-        name: SEG_LABELS[seg], type: "line", showSymbol: true, symbolSize: 5,
-        data: years.map((y) => byYear[y] ?? null), connectNulls: false,
-        lineStyle: { color: SEG_COLORS[seg], width: 2 }, itemStyle: { color: SEG_COLORS[seg] },
+        name: segLabel(seg), type: "line", showSymbol: true, symbolSize: 5,
+        data: years.map((y) => byYear[y] ? byYear[y].revenue / 100 : null), // 百万元→亿元
+        connectNulls: false,
+        lineStyle: { color: segColor(seg), width: 2 }, itemStyle: { color: segColor(seg) },
+        markLine: breakMarkLine(),
       };
     });
+
+    // 合并收入：唯一完全可比的总量线（右轴，虚线灰），不受分部重组影响。
+    const totalPoints = _segmentRows.filter((r) => r.segment === "total_revenue" && r.revenue != null);
+    const hasTotal = _profile?.has_total_line && totalPoints.length;
+    if (hasTotal) {
+      const byYear = Object.fromEntries(totalPoints.map((p) => [p.period, p.revenue / 100]));
+      series.push({
+        name: "合并收入（可比）", type: "line", showSymbol: true, symbolSize: 4,
+        data: years.map((y) => byYear[y] ?? null), connectNulls: false,
+        lineStyle: { color: "#64748b", width: 2, type: "dashed" }, itemStyle: { color: "#64748b" },
+        yAxisIndex: 1, z: 1,
+      });
+    }
+
     segChart("seg-growth-chart").setOption({
       animation: false,
       tooltip: {
         trigger: "axis",
         formatter: (params) => {
-          const lines = [`<strong>${esc(params[0]?.axisValue || "")}</strong>`];
-          params.forEach((p) => { if (p.value != null) lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(0)} 亿元`); });
-          return lines.join("<br/>");
+          const year = params[0]?.axisValue || "";
+          const lines = [`<strong>FY${esc(year)}</strong>`];
+          let archNote = "";
+          params.forEach((p) => {
+            if (p.value == null) return;
+            lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(0)} 亿元`);
+            const row = _segmentRows.find((r) => r.period === year && segLabel(r.segment.replace("_revenue", "")) === p.seriesName);
+            if (row?.arch_label && !archNote) archNote = `<br/><span style="color:#64748b;font-size:11px">架构：${esc(row.arch_label)}</span>`;
+            if (row?.original_parts?.length > 1) {
+              lines.push(`<span style="color:#64748b;font-size:11px">　原分部：${esc(row.original_parts.map((x) => x.name).join(" + "))}（现算归并）</span>`);
+            }
+          });
+          const brk = (_profile?.arch_breaks || []).find((b) => b.period === year);
+          if (brk) lines.push(`<br/><span style="color:#b45309;font-size:11px">⚠ ${esc(brk.note)}</span>`);
+          return lines.join("<br/>") + archNote;
         },
       },
-      legend: { data: series.map((s) => s.name), top: 0 },
-      grid: { left: 60, right: 20, top: 40, bottom: 36 },
-      xAxis: { type: "category", data: years },
-      yAxis: { type: "value", name: "亿元" },
+      legend: { data: series.map((s) => s.name), top: 0, type: "scroll" },
+      grid: { left: 60, right: hasTotal ? 60 : 20, top: 40, bottom: 36 },
+      xAxis: { type: "category", data: years.map((y) => `FY${y}`) },
+      yAxis: hasTotal ? [
+        { type: "value", name: "分部亿元" },
+        { type: "value", name: "合并亿元", position: "right", splitLine: { show: false } },
+      ] : { type: "value", name: "亿元" },
       series,
     }, true);
   }
 
   function renderSegMargin() {
     const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
-    const series = SEG_ORDER.map((seg) => {
-      const points = _segmentRows.filter((r) => r.segment === `${seg}_revenue` && r.gross_margin != null);
-      const byYear = Object.fromEntries(points.map((p) => [p.period, p.gross_margin]));
+    const field = _profile.profit_margin_field;
+    const series = segOrder().map((seg) => {
+      const points = _segmentRows.filter((r) => r.segment === `${seg}_revenue` && r[field] != null);
+      const byYear = Object.fromEntries(points.map((p) => [p.period, p[field]]));
       return {
-        name: SEG_LABELS[seg], type: "line", showSymbol: true, symbolSize: 5,
+        name: segLabel(seg), type: "line", showSymbol: true, symbolSize: 5,
         data: years.map((y) => byYear[y] ?? null), connectNulls: false,
-        lineStyle: { color: SEG_COLORS[seg], width: 2 }, itemStyle: { color: SEG_COLORS[seg] },
+        lineStyle: { color: segColor(seg), width: 2 }, itemStyle: { color: segColor(seg) },
+        markLine: breakMarkLine(),
       };
     });
     segChart("seg-margin-chart").setOption({
       animation: false,
-      tooltip: { trigger: "axis", valueFormatter: (v) => v == null ? "-" : v + "%" },
+      tooltip: {
+        trigger: "axis",
+        formatter: (params) => {
+          const year = String(params[0]?.axisValue || "").replace(/^FY/, "");
+          const lines = [`<strong>${esc(params[0]?.axisValue || "")}</strong>`];
+          params.forEach((p) => { if (p.value != null) lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(1)}%`); });
+          const brk = (_profile?.arch_breaks || []).find((b) => b.period === year);
+          if (brk) lines.push(`<br/><span style="color:#b45309;font-size:11px">⚠ ${esc(brk.note)}</span>`);
+          return lines.join("<br/>");
+        },
+      },
       legend: { data: series.map((s) => s.name), top: 0 },
       grid: { left: 50, right: 20, top: 40, bottom: 36 },
-      xAxis: { type: "category", data: years },
+      xAxis: { type: "category", data: years.map((y) => `FY${y}`) },
       yAxis: { type: "value", name: "%", scale: true },
       series,
     }, true);
@@ -218,20 +343,103 @@
     if (!node) return;
     const bySeg = {};
     for (const r of _segmentRows) (bySeg[r.segment] ||= {})[r.period] = r;
-    const years = Object.keys(bySeg.vas_revenue || {}).sort();
-    if (years.length < 2) return;
+    const order = segOrder();
+    const firstSeg = order.find((s) => Object.keys(bySeg[`${s}_revenue`] || {}).length >= 2);
+    if (!firstSeg) return;
+    const years = Object.keys(bySeg[`${firstSeg}_revenue`]).sort();
     const first = years[0], last = years[years.length - 1];
     const parts = [];
-    const vas = bySeg.vas_revenue;
-    if (vas[first] && vas[last]) {
-      parts.push(`增值服务收入占比 ${vas[first].revenue_share}% → ${vas[last].revenue_share}%，毛利占比 ${vas[first].gross_share}% → ${vas[last].gross_share}%`);
+    const profitField = _profile.profit_share_field || _profile.profit_field;
+    const profitName = _profile.profit_label;
+    for (const seg of order) {
+      const pts = bySeg[`${seg}_revenue`];
+      if (!pts || !pts[first] || !pts[last]) continue;
+      const r0 = pts[first], r1 = pts[last];
+      const revPart = `${segLabel(seg)}收入占比 ${r0.revenue_share}% → ${r1.revenue_share}%`;
+      const p0 = r0[profitField], p1 = r1[profitField];
+      const profitPart = (p0 != null && p1 != null) ? `，${profitName} ${Number(p0).toFixed(0)} → ${Number(p1).toFixed(0)}${_profile.profit_share_field ? "%" : " 百万元"}` : "";
+      parts.push(revPart + profitPart);
     }
-    const fintech = bySeg.fintech_revenue;
-    if (fintech[first] && fintech[last]) {
-      parts.push(`金融科技及企服毛利占比 ${fintech[first].gross_share}% → ${fintech[last].gross_share}%，毛利率 ${fintech[first].gross_margin}% → ${fintech[last].gross_margin}%`);
+    let caveat = _profile.profit_share_field
+      ? "。利润口径为毛利占比，比收入占比更能反映利润结构迁移（年报不披露分部净利润）。"
+      : "。利润口径为经调整 EBITA（非 GAAP），有负值分部；分部收入含分部间交易，占比合计可能 >100%。";
+    const breaks = _profile?.arch_breaks || [];
+    if (breaks.length) {
+      caveat += ` ⚠ <span style="color:#b45309">${breaks.map((b) => `FY${b.period} 口径变更`).join("、")}，跨断点不可直接比较；灰虚线「合并收入」为唯一可比总量。</span>`;
     }
-    node.innerHTML = `📊 <strong>${first}→${last} 结构变化</strong>：` + parts.join("；") +
-      "。毛利占比变化比收入占比更能反映利润结构的迁移（年报不披露分部净利润，毛利为最细可得口径）。";
+    node.innerHTML = `📊 <strong>FY${first}→FY${last} 结构变化</strong>：` + parts.join("；") + caveat;
+  }
+
+  // 用户规模历史曲线：已披露画实线，双情景预测画虚线并接在最后一个已披露点上。
+  // 数据来自 dashboard.topics.user_metrics_history.history（全量季度序列）。
+  function renderMauChart(data) {
+    const node = document.getElementById("mau-chart");
+    if (!node) return;
+    const history = data.topics.user_metrics_history?.history || {};
+    const palette = {
+      wechat_combined_mau: "#2563eb", qq_mobile_mau: "#d97706",
+      fee_vas_subscriptions: "#059669", ali_88vip_members: "#2563eb",
+    };
+    const series = [];
+    const periods = new Set();
+    for (const [metric, points] of Object.entries(history)) {
+      if (!Array.isArray(points) || !points.length) continue;
+      const color = palette[metric] || "#64748b";
+      const label = LABELS[metric] || metric;
+      const observed = points.filter((p) => p.kind !== "forecast")
+        .sort((a, b) => String(a.period).localeCompare(String(b.period)));
+      const forecast = points.filter((p) => p.kind === "forecast");
+      observed.forEach((p) => periods.add(p.period));
+      if (observed.length) {
+        series.push({
+          name: label, type: "line", showSymbol: observed.length <= 30, symbolSize: 4,
+          lineStyle: { width: 2, color }, itemStyle: { color },
+          data: observed.map((p) => [p.period, p.value]),
+        });
+      }
+      const last = observed.length ? observed[observed.length - 1] : null;
+      for (const scenario of ["logistic", "linear"]) {
+        const fc = forecast.filter((p) => p.scenario === scenario)
+          .sort((a, b) => String(a.period).localeCompare(String(b.period)));
+        if (!fc.length) continue;
+        fc.forEach((p) => periods.add(p.period));
+        const pts = fc.map((p) => [p.period, p.value]);
+        // 虚线从最后一个已披露点起画，避免预测与历史之间出现断点。
+        if (last) pts.unshift([last.period, last.value]);
+        series.push({
+          name: `${label} · ${scenario === "logistic" ? "饱和情景" : "线性情景"}`,
+          type: "line", showSymbol: true, symbolSize: 3,
+          lineStyle: { width: 1.5, type: "dashed", color }, itemStyle: { color },
+          data: pts,
+        });
+      }
+    }
+    if (!series.length) {
+      node.style.display = "none";
+      return;
+    }
+    node.style.display = "";
+    const xs = [...periods].sort();
+    if (!_charts["mau-chart"]) _charts["mau-chart"] = echarts.init(node);
+    _charts["mau-chart"].setOption({
+      animation: false,
+      tooltip: {
+        trigger: "axis",
+        formatter: (params) => {
+          const lines = [`<strong>${esc(params[0]?.axisValue || "")}</strong>`];
+          params.forEach((p) => {
+            if (p.value != null) lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(1)} 百万`);
+          });
+          return lines.join("<br/>");
+        },
+      },
+      legend: { data: series.map((s) => s.name), top: 0, type: "scroll" },
+      grid: { left: 60, right: 24, top: 46, bottom: 40 },
+      xAxis: { type: "category", data: xs, boundaryGap: false,
+        axisLabel: { interval: Math.max(0, Math.floor(xs.length / 9) - 1) } },
+      yAxis: { type: "value", name: "百万人", scale: true },
+      series,
+    }, true);
   }
 
   function renderTopics(data) {
@@ -262,20 +470,28 @@
     const comp = data.topics.competition?.metrics || {};
     const chartNode = document.getElementById("competition-chart");
     if (chartNode && Object.keys(comp).length) {
-      const entries = Object.entries(comp)
+      // 腾讯用 app_mau_*（用户规模），阿里用 cloud_share_*（云市场份额，多口径并列）。
+      const mauEntries = Object.entries(comp)
         .filter(([k]) => k.startsWith("app_mau_"))
         .map(([k, m]) => ({ name: LABELS[k] || k, value: m.value }))
         .sort((a, b) => b.value - a.value);
+      const shareEntries = Object.entries(comp)
+        .filter(([k]) => k.startsWith("cloud_share_"))
+        .map(([k, m]) => ({ name: LABELS[k] || k, value: m.value }));
+      const entries = mauEntries.length ? mauEntries : shareEntries;
+      const unit = mauEntries.length ? "百万" : "%";
+      const chartTitle = document.getElementById("competition-title");
+      if (chartTitle) chartTitle.textContent = mauEntries.length ? "竞争格局：主流 App 月活对比（百万）" : "竞争格局：中国云市场份额（机构口径并列，%）";
       if (entries.length) {
         const chart = echarts.init(chartNode);
         chart.setOption({
           animation: false,
-          tooltip: { trigger: "axis", formatter: (p) => `${p[0].name}：${Number(p[0].value).toFixed(0)} 百万` },
-          grid: { left: 90, right: 30, top: 20, bottom: 30 },
-          xAxis: { type: "value", name: "百万" },
+          tooltip: { trigger: "axis", formatter: (p) => `${p[0].name}：${Number(p[0].value).toFixed(1)} ${unit}` },
+          grid: { left: 150, right: 40, top: 20, bottom: 30 },
+          xAxis: { type: "value", name: unit },
           yAxis: { type: "category", data: entries.map((e) => e.name).reverse() },
           series: [{ type: "bar", data: entries.map((e) => e.value).reverse(),
-            itemStyle: { color: "#2563eb" }, label: { show: true, position: "right" } }],
+            itemStyle: { color: mauEntries.length ? "#2563eb" : "#0891b2" }, label: { show: true, position: "right", formatter: (p) => Number(p.value).toFixed(1) } }],
         });
         window.addEventListener("resize", () => chart.resize());
       } else {
@@ -283,13 +499,15 @@
       }
     }
 
-    // 长期趋势结论
+    // 长期趋势结论（通用：游戏 vs AI/云）
     const slope = document.getElementById("long-slope");
     if (slope) {
       const trend = data.topics.industry_trend?.metrics || {};
       const lines = [];
       if (trend.game_market_cn) lines.push(`国内游戏市场实销 <strong>${Number(trend.game_market_cn.value).toFixed(0)} 亿元</strong>（${esc(trend.game_market_cn.period || "")}）`);
       if (trend.game_licenses) lines.push(`版号发放 <strong>${Number(trend.game_licenses.value).toFixed(0)} 个</strong>，较 2022 低点 ${trend.game_licenses_2022 ? (Number(trend.game_licenses.value) / Number(trend.game_licenses_2022.value)).toFixed(1) + " 倍" : "显著回升"}`);
+      if (trend.ali_ai_product_revenue_quarterly_yi) lines.push(`阿里云 AI 产品季度收入 <strong>${Number(trend.ali_ai_product_revenue_quarterly_yi.value).toFixed(2)} 亿元</strong>，连续 11 季三位数增长`);
+      if (trend.ali_cloud_external_growth_q4) lines.push(`云外部商业化收入增速 <strong>${Number(trend.ali_cloud_external_growth_q4.value).toFixed(0)}%</strong>（9 季最快）`);
       slope.innerHTML = lines.length
         ? "📈 " + lines.join("；") + "。行业是否「长坡厚雪」需结合用户结构与变现效率判断，单一增速不足以下结论。"
         : '<span class="empty-note">行业趋势数据不足，无法给出结论</span>';
@@ -556,12 +774,16 @@
   async function init() {
     try {
       const data = await getJSON(`/api/stock/${encodeURIComponent(symbol)}/research-dashboard`);
+      // 生态板块标题按公司口径（阿里为电商生态，腾讯为微信生态）。
+      const ecoTitle = document.getElementById("ecosystem-title");
+      if (ecoTitle) ecoTitle.textContent = symbol.startsWith("09988") ? "电商生态与变现场景" : "微信生态与变现场景";
       renderHero(data);
       renderTopics(data);
+      renderMauChart(data);
       renderCrossChecks(data.cross_checks || []);
       renderConflicts(data.conflicts || [], data.uncertain || []);
       renderSources(data.sources || []);
-      renderSegments(data.segment_history || [], data.segment_note || "");
+      renderSegments(data.segment_history || [], data.segment_note || "", data.segment_profile);
       renderReportFacts(data.report_facts || []);
       window.addEventListener("resize", () => Object.values(_charts).forEach((c) => c.resize()));
     } catch (e) {

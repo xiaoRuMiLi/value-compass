@@ -192,6 +192,15 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
                 "gross_margin": payload.get("gross_margin"),
                 "revenue_share": payload.get("revenue_share"),
                 "gross_share": payload.get("gross_share"),
+                # 阿里口径：分部利润用经调整 EBITA（非 GAAP），不披露分部毛利。
+                "ebita": payload.get("ebita"), "ebita_margin": payload.get("ebita_margin"),
+                # 多年跨架构标注（阿里 FY2022–FY2026）：架构标签、原始分部、口径断点。
+                "arch": payload.get("arch"), "arch_label": payload.get("arch_label"),
+                "original_parts": payload.get("original_parts", []),
+                "is_merged": payload.get("is_merged", False),
+                "is_break": payload.get("is_break", False),
+                "break_note": payload.get("break_note", ""),
+                "is_total": payload.get("is_total", False),
                 "source": row["source_name"], "url": row["source_url"],
                 "tier": row["source_tier"], "confidence": row["confidence"],
             }
@@ -228,6 +237,15 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
             "url": row["source_url"], "captured_at": row["captured_at"],
         }
         bucket["metrics"][key] = item
+        # 用户规模主题额外保留全量历史序列（已披露 + 双情景预测），
+        # 供页面画趋势曲线；指标卡仍只显示最新值，两者互不干扰。
+        if topic == "user_metrics_history":
+            hist = bucket.setdefault("history", {})
+            hist.setdefault(metric, []).append({
+                "period": row["period"], "value": row["value_num"],
+                "kind": row["kind"], "scenario": row["scenario"],
+                "tier": row["source_tier"], "source": row["source_name"],
+            })
         # 交叉验证只吃已披露/推导值；预测不能顶替最新实际值。
         if row["kind"] != "forecast":
             flat_metrics[metric] = item
@@ -239,6 +257,66 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
     captured = max((row["captured_at"] for row in rows), default="")
     report_facts.sort(key=lambda f: (f["period"], f["dimension"]), reverse=True)
     segment_history.sort(key=lambda s: (s["segment"], s["period"]))
+    # 历史序列按季度升序；同季度多情景按 scenario 固定顺序（logistic 先于 linear）。
+    for _topic_bucket in topics.values():
+        for _series in _topic_bucket.get("history", {}).values():
+            _series.sort(key=lambda p: (p["period"], p["scenario"] or ""))
+
+    # 分部口径按数据形态判断，不写死公司名：
+    # 有 ebita 字段 → 阿里口径（经调整 EBITA，非 GAAP，不披露分部毛利）；
+    # 否则 → 腾讯口径（有毛利、无分部经营利润/净利润）。
+    has_ebita = any(s.get("ebita") is not None and not s.get("is_total") for s in segment_history)
+    arch_breaks = sorted({(s["period"], s["break_note"]) for s in segment_history if s.get("is_break")})
+    if has_ebita:
+        segment_note = (
+            "收入与分部经调整 EBITA 为 FY2023–FY2026 年报披露原值；EBITA 利润率、收入占比均现算。"
+            "阿里披露分部「经调整 EBITA」（非 GAAP 分部利润），不披露分部毛利/经营利润/净利润，"
+            "「利润贡献占比」以经调整 EBITA 口径近似，不可当作净利润占比。"
+            "EBITA 有负值分部（国际数字商业、其他业务），占比可为负属真实披露；"
+            "分部收入含分部间交易，收入占比合计可能 >100%。"
+            + ("口径断点：" + "；".join(f"FY{p} {n}" for p, n in arch_breaks) + "。跨断点年份不可直接比较；" if arch_breaks else "")
+            + "「合并收入」为唯一完全可比序列，不受分部重组影响。"
+        )
+    else:
+        segment_note = (
+            "收入/毛利为年报披露原值；毛利率、收入占比、毛利占比均现算（与年报披露值核对一致）。"
+            "腾讯年报不披露分部经营利润/净利润，因此「利润占比」只能以毛利占比近似，"
+            "不可当作净利润占比。"
+        )
+
+    # 分部画像：告诉前端分部顺序/标签与利润口径字段，避免前端写死腾讯分部 key。
+    if has_ebita:
+        seg_keys = [s["segment"].replace("_revenue", "") for s in segment_history
+                    if s["segment"].endswith("_revenue") and s["segment"] != "total_revenue"]
+        # 按最新财年占比降序，保证跨架构归并在图例里顺序稳定
+        latest = max((s["period"] for s in segment_history), default="")
+        seg_keys = sorted(set(seg_keys), key=lambda k: -next(
+            (s.get("revenue") or 0) for s in segment_history
+            if s["segment"] == f"{k}_revenue" and s["period"] == latest))
+        has_total = any(s.get("is_total") for s in segment_history)
+        seg_profile = {
+            "profit_field": "ebita", "profit_margin_field": "ebita_margin",
+            "profit_share_field": None,  # 阿里 EBITA 有负值且分部间抵消，占比会失真，不画 100% 堆叠
+            "profit_label": "经调整 EBITA", "margin_label": "EBITA 利润率",
+            "order": seg_keys,
+            "labels": {
+                "china_commerce": "中国电商", "international": "国际数字商业",
+                "cloud": "云智能", "all_others": "其他业务",
+            },
+            "has_total_line": has_total,
+            "arch_breaks": [{"period": p, "note": n} for p, n in arch_breaks],
+        }
+    else:
+        seg_profile = {
+            "profit_field": "gross_profit", "profit_margin_field": "gross_margin",
+            "profit_share_field": "gross_share", "profit_label": "毛利", "margin_label": "毛利率",
+            "order": ["vas", "marketing", "fintech", "other"],
+            "labels": {
+                "vas": "增值服务", "marketing": "营销服务",
+                "fintech": "金融科技及企业服务", "other": "其他",
+            },
+        }
+
     return {
         "symbol": symbol,
         "captured_at": captured,
@@ -249,9 +327,6 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
         "cross_checks": _cross_checks(flat_metrics),
         "report_facts": report_facts,
         "segment_history": segment_history,
-        "segment_note": (
-            "收入/毛利为年报披露原值；毛利率、收入占比、毛利占比均现算（与年报披露值核对一致）。"
-            "腾讯年报不披露分部经营利润/净利润，因此「利润占比」只能以毛利占比近似，"
-            "不可当作净利润占比。"
-        ),
+        "segment_note": segment_note,
+        "segment_profile": seg_profile,
     }

@@ -29,8 +29,7 @@
 
     <section class="panel">
       <h2>生意模式与收入结构</h2>
-      <p class="muted">公司靠什么挣钱：分部收入占比与关键投入。金额来自公司业绩公告，占比由同一公告的分部金额计算。</p>
-      <div id="revenue-chart" class="chart chart-sm"></div>
+      <p class="muted">公司靠什么挣钱：分部收入占比与关键投入。金额来自公司业绩公告，占比由同一公告的分部金额计算。分部收入占比与利润贡献见下方「产品线拆解」板块。</p>
       <div id="business-cards" class="metric-grid"></div>
 
       <div class="btree-head">
@@ -43,8 +42,8 @@
     </section>
 
     <section class="panel">
-      <h2>产品线拆解：收入占比 · 历史增长 · 毛利率与利润贡献</h2>
-      <p class="muted">数据来自腾讯历年年报「分部报告」原文表格（一手）。收入与毛利为披露原值，占比与毛利率为现算并与年报披露值核对。可用年份切换查看各年份的结构。</p>
+      <h2>产品线拆解：收入占比 · 历史增长 · 利润率与利润贡献</h2>
+      <p class="muted">数据来自公司年报「分部报告」原文表格（一手）。收入与分部利润为披露原值，占比与利润率为现算并与年报披露值核对。利润口径按公司披露：腾讯为毛利、阿里为经调整 EBITA（非 GAAP）。可用年份切换查看各年份结构。</p>
       <div class="seg-toolbar">
         <label>视图年份
           <select id="seg-year"></select>
@@ -57,19 +56,19 @@
           <div id="seg-share-chart" class="chart chart-sm"></div>
         </div>
         <div class="seg-block">
-          <h3>各产品线利润贡献占比 <span class="seg-hint">（毛利口径）</span></h3>
+          <h3 id="seg-profit-title">各产品线利润贡献占比 <span class="seg-hint">（毛利口径）</span></h3>
           <div id="seg-profit-chart" class="chart chart-sm"></div>
         </div>
       </div>
       <h3>各产品线历史贡献走势：收入占比（%）</h3>
       <p class="muted seg-hint">100% 堆叠，看各产品线收入份额此消彼长。数据源同为年报分部报告，可切换年份核对。</p>
       <div id="seg-revshare-trend" class="chart chart-sm"></div>
-      <h3>各产品线利润贡献占比走势（毛利口径，%）</h3>
-      <p class="muted seg-hint">100% 堆叠，看各产品线毛利份额的长期迁移。腾讯不披露分部净利润，毛利为最细可得利润口径。</p>
+      <h3 id="seg-profitshare-title">各产品线利润贡献占比走势（毛利口径，%）</h3>
+      <p class="muted seg-hint" id="seg-profitshare-hint">100% 堆叠，看各产品线毛利份额的长期迁移。腾讯不披露分部净利润，毛利为最细可得利润口径。</p>
       <div id="seg-profitshare-trend" class="chart chart-sm"></div>
       <h3>各产品线收入历史增长曲线（亿元）</h3>
       <div id="seg-growth-chart" class="chart chart-md"></div>
-      <h3>各产品线毛利率走势（%）</h3>
+      <h3 id="seg-margin-title">各产品线毛利率走势（%）</h3>
       <div id="seg-margin-chart" class="chart chart-sm"></div>
       <div id="segment-insight" class="long-slope"></div>
       <p class="muted seg-disclaimer" id="seg-disclaimer"></p>
@@ -83,13 +82,14 @@
     </section>
 
     <section class="panel">
-      <h2>微信生态与变现场景</h2>
+      <h2 id="ecosystem-title">微信生态与变现场景</h2>
       <p class="muted">视频号、小程序、小游戏等生态活跃度。按财报转述口径展示，各产品月活互不可比。</p>
       <div id="ecosystem-cards" class="metric-grid"></div>
     </section>
 
     <section class="panel">
       <h2>竞争格局</h2>
+      <h3 id="competition-title" class="seg-hint" style="margin:0 0 4px"></h3>
       <div id="competition-chart" class="chart chart-sm"></div>
       <div id="competition-table" class="scroll"></div>
     </section>
@@ -136,6 +136,6 @@
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/company-research.js?v=20261130g"></script>
+  <script src="/static/js/company-research.js?v=20261201d"></script>
 </body>
 </html>

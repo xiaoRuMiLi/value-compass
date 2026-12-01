@@ -33,7 +33,7 @@ class TestSegmentExtraction(unittest.TestCase):
 
     def _run(self, llm_result):
         with patch.object(rre, "chat_json", return_value=llm_result):
-            return rre._extract_one_segment(self.SEG, self.DOC)
+            return rre._extract_one_segment(self.SEG, self.DOC, "00700.HK")
 
     def test_verified_quote_accepted(self):
         result = self._run({"facts": [{
