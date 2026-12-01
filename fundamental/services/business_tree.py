@@ -31,7 +31,7 @@ _MAX_TOKENS = 7000  # 业务树节点多、字段长，给足输出预算，避�
 _TOPIC_LABELS = {
     "business_model": "生意模式与收入结构",
     "user_metrics_history": "用户规模与生态入口",
-    "ecosystem": "微信生态与变现场景",
+    "ecosystem": "生态与变现场景",
     "competition": "竞争格局",
     "industry_trend": "行业趋势与空间",
     "policy_tech": "政策环境与技术实力",

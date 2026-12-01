@@ -263,6 +263,14 @@ def save_research_fact(conn: sqlite3.Connection, fact: ResearchFact) -> None:
     )
 
 
+def delete_research_facts_by_topic(conn: sqlite3.Connection, stock_id: int, topic: str) -> int:
+    """清空某标的某主题的事实。快照型数据（如 report_extracted）重导前用它防旧条目残留。"""
+    cur = conn.execute(
+        "DELETE FROM research_facts WHERE stock_id = ? AND topic = ?", (stock_id, topic)
+    )
+    return cur.rowcount
+
+
 def list_research_facts(
     conn: sqlite3.Connection, stock_id: int, topic: str | None = None
 ) -> list[dict[str, Any]]:

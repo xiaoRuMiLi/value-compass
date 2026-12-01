@@ -24,6 +24,79 @@ class TestClaimNumbers(unittest.TestCase):
         self.assertTrue(rre._claim_numbers_in_quote("公司提升了产品体验", "公司持续提升产品体验"))
 
 
+class TestArchiveDocSelection(unittest.TestCase):
+    """抽取范围：最近 N 份年报 + 最新年度全部季报。"""
+
+    ROWS = [
+        {"id": 1, "doc_type": "annual_report", "period": "2025"},
+        {"id": 2, "doc_type": "annual_report", "period": "2024"},
+        {"id": 3, "doc_type": "annual_report", "period": "2023"},
+        {"id": 4, "doc_type": "q1_report", "period": "2026"},
+        {"id": 5, "doc_type": "semi_report", "period": "2026"},
+        {"id": 6, "doc_type": "q3_report", "period": "2026"},
+        {"id": 7, "doc_type": "q1_report", "period": "2025"},
+    ]
+
+    def test_latest_year_interims_included_with_annual_reports(self):
+        selected = rre._select_doc_rows(self.ROWS, 3)
+        self.assertEqual({r["id"] for r in selected}, {1, 2, 3, 4, 5, 6})
+
+    def test_older_interims_excluded(self):
+        selected = rre._select_doc_rows(self.ROWS, 3)
+        self.assertNotIn(7, [r["id"] for r in selected])
+
+    def test_max_docs_limits_only_annual_reports(self):
+        selected = rre._select_doc_rows(self.ROWS, 2)
+        self.assertEqual({r["id"] for r in selected}, {1, 2, 4, 5, 6})
+
+    def test_period_suffix_for_interims(self):
+        self.assertEqual(rre._PERIOD_SUFFIX, {
+            "q1_report": "Q1", "semi_report": "H1", "q3_report": "Q3"})
+
+
+class TestOffTopicFilter(unittest.TestCase):
+    """产品/行业口径：资本运作、会计科目、纯财务业绩不得入库。"""
+
+    def test_financial_noise_rejected(self):
+        for claim in [
+            "公司于联交所以总代价约800亿港元购回合共153,415,000股股份。",
+            "公司披露已派发末期股息409.66亿港元。",
+            "应收账款主要指应收营销服务客户及代理商的款项。",
+            "因上述收购交易确认商誉约人民币52亿元。",
+            "捐款主要包括用于SSV及CPP项目的捐款约人民币16.80亿元。",
+            "一般及行政开支增长由于研发开支增加及折旧费用增加。",
+        ]:
+            with self.subTest(claim=claim):
+                self.assertTrue(rre._is_off_topic(claim), claim)
+
+    def test_pure_financial_growth_rejected(self):
+        self.assertTrue(rre._is_off_topic("公司称二零二五年收入同比增长14%至人民币7,518亿元。"))
+        self.assertTrue(rre._is_off_topic("公司称毛利同比增长21%至人民币4,226亿元，毛利率由53%提升至56%。"))
+
+    def test_business_driven_facts_kept(self):
+        for claim in [
+            "公司称金融科技及企业服务收入同比增长8%至人民币2,294亿元。",
+            "营销服务收入增长受益于AI驱动的广告精准定向。",
+            "公司主要提供增值服务、营销服务以及金融科技及企业服务。",
+        ]:
+            with self.subTest(claim=claim):
+                self.assertFalse(rre._is_off_topic(claim), claim)
+
+    def test_off_topic_fact_blocked_in_extraction(self):
+        doc = {
+            "doc_id": 1, "doc_type": "annual_report", "period": "2025",
+            "title": "2025 年报", "source_url": "https://example.com/ar.pdf",
+        }
+        quote = "年度内公司以总代价约800亿港元购回合共153,415,000股股份。"
+        seg = {"index": 1, "section": "财务附注", "text": quote}
+        with patch.object(rre, "chat_json", return_value={"facts": [{
+            "dimension": "business_model",
+            "claim": "公司于联交所以总代价约800亿港元购回股份。",
+            "quote": quote, "confidence": "high", "reason": "",
+        }]}):
+            self.assertEqual(rre._extract_one_segment(seg, doc), [])
+
+
 class TestSegmentExtraction(unittest.TestCase):
     DOC = {
         "doc_id": 1, "doc_type": "annual_report", "period": "2025",
@@ -38,7 +111,7 @@ class TestSegmentExtraction(unittest.TestCase):
     def test_verified_quote_accepted(self):
         result = self._run({"facts": [{
             "dimension": "business_model",
-            "claim": "收入增长14%至7,518亿元",
+            "claim": "增值服务收入增长14%至7,518亿元",
             "quote": "公司收入同比增長14% 至人民幣7,518億元。",
             "confidence": "high", "reason": "直接陈述",
         }]})

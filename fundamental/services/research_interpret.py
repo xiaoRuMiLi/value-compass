@@ -25,7 +25,7 @@ _MAX_TOKENS = 2400
 _TOPIC_LABELS = {
     "business_model": "生意模式与收入结构",
     "user_metrics_history": "用户规模历史与预测",
-    "ecosystem": "微信生态与变现场景",
+    "ecosystem": "生态与变现场景",
     "competition": "竞争格局",
     "industry_trend": "行业趋势与空间",
     "policy_tech": "政策环境与技术实力",

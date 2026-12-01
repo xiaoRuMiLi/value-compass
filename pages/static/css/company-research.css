@@ -213,6 +213,13 @@
 .rf-group > summary::before { content: "▸ "; color: #2563eb; }
 .rf-group[open] > summary::before { content: "▾ "; }
 .rf-count { font-weight: 400; color: #6b7280; font-size: 11px; margin-left: 8px; }
+.rf-latest { border-color: #bfdbfe; background: #f8fbff; }
+.rf-latest > summary { color: #1d4ed8; }
+.rf-period {
+  font-size: 12px; font-weight: 600; color: #1d4ed8;
+  padding: 10px 0 2px; border-bottom: 1px solid #dbeafe; margin-bottom: 2px;
+}
+.rf-period:first-child { padding-top: 4px; }
 .rf-items { border-top: 1px solid #f3f4f6; padding: 4px 12px 10px; }
 .rf-item { padding: 8px 0; border-bottom: 1px dashed #f3f4f6; }
 .rf-item:last-child { border-bottom: none; }

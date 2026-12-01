@@ -73,7 +73,9 @@ def build_cashflow_view(symbol: str) -> dict[str, Any]:
                 (stock_id,),
             )
         ]
-        fcf_history = build_fcf_history(conn, stock_id, balance_labels or result["labels"])
+        fcf_history = build_fcf_history(
+            conn, stock_id, balance_labels or result["labels"], code=code
+        )
         fcf_history["yearly"] = aggregate_fcf_yearly(
             fcf_history["labels"], fcf_history["values"], fcf_history["ocf_cumulative"]
         )

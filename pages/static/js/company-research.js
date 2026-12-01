@@ -22,18 +22,57 @@
     cloud_share_omdia_infra: "阿里云基础设施份额(Omdia)", cloud_share_boyan_allcloud: "阿里云全口径份额(博研)",
     ali_ai_product_revenue_quarterly_yi: "AI产品季度收入", ali_ai_revenue_arr_yi: "AI产品年化收入(ARR)",
     ali_cloud_external_growth_q4: "云外部收入增速",
+    // 小米：用户规模 / 生态变现
+    global_mau: "全球月活", aiot_devices: "AIoT连接设备", five_plus_device_users: "5件及以上设备用户",
+    xiaoai_mau: "小爱同学月活", tv_mau: "智能电视月活", mijia_mau: "米家APP月活",
+    ad_revenue: "广告收入（全年）", ad_revenue_q3: "广告收入（Q3单季）",
+    overseas_internet_revenue: "境外互联网收入（全年）", overseas_internet_revenue_q3: "境外互联网收入（Q3单季）",
+    overseas_internet_share: "境外互联网收入占比",
+    // 小米：生意模式（年度 / 单季分列，口径不可混）
+    revenue_phone_aiot: "手机×AIoT收入（全年）", revenue_auto: "汽车等创新业务收入（全年）",
+    revenue_phone: "智能手机收入（全年）", revenue_iot: "IoT收入（全年）",
+    revenue_internet: "互联网服务收入（全年）", adj_net_profit: "经调整净利润（全年）",
+    gross_margin_total: "整体毛利率",
+    revenue_phone_aiot_q3: "手机×AIoT收入（Q3单季）", revenue_auto_q3: "汽车等创新业务收入（Q3单季）",
+    adj_net_profit_q3: "经调整净利润（Q3单季）", gross_margin_phone_aiot_q3: "手机×AIoT毛利率（Q3单季）",
+    // 小米：竞争 / 研发
+    global_share_idc: "IDC全球份额（年度）", global_share_omdia: "Omdia全球份额（年度）",
+    global_share_omdia_q3: "Omdia全球份额（Q3单季）", china_share: "中国份额（年度）",
+    high_end_share_cn: "国内高端机占比", global_rank: "全球出货排名",
+    rd_spend_q3: "研发开支（Q3单季）", rd_9m_2026: "研发开支（前9月累计）",
   };
   const DIM_LABELS = {
     business_model: "生意模式", product_mix: "产品与产品线", ecosystem: "生态与入口",
     channel: "渠道与营销", tech_patent: "技术与专利", competition: "竞争地位",
     industry_trend: "行业趋势", policy: "政策环境", geography: "地区结构",
   };
-  const SEG_LABELS = { vas: "增值服务", marketing: "营销服务", fintech: "金融科技及企业服务", other: "其他", total: "合计" };
-  const SEG_ORDER = ["vas", "marketing", "fintech", "other"];
-  const SEG_COLORS = { vas: "#2563eb", marketing: "#7c3aed", fintech: "#0891b2", other: "#d97706" };
-  // 两张 100% 堆叠走势图专用配色：柔和但拉开色相/明度差，四块更易区分又不刺眼。
-  // 蓝 / 紫 / 青绿 / 暖橙，冷暖对比，饱和度适中。
-  const SEG_SOFT_COLORS = { vas: "#5b83c4", marketing: "#9563b0", fintech: "#3f9c8f", other: "#e0a04c" };
+  // 产品线配色/标签按标的定义；未登记的标的从 API 的 segment_labels 动态补，key 名兜底显示。
+  const _SEG_PRESETS = {
+    "00700.HK": {
+      labels: { vas: "增值服务", marketing: "营销服务", fintech: "金融科技及企业服务", other: "其他", total: "合计" },
+      order: ["vas", "marketing", "fintech", "other"],
+      colors: { vas: "#2563eb", marketing: "#7c3aed", fintech: "#0891b2", other: "#d97706" },
+      soft: { vas: "#5b83c4", marketing: "#9563b0", fintech: "#3f9c8f", other: "#e0a04c" },
+    },
+    "000858.SZ": {
+      labels: { wly: "五粮液产品", other_liquor: "其他酒产品", nonliquor: "非酒类产品", total: "合计" },
+      order: ["wly", "other_liquor", "nonliquor"],
+      colors: { wly: "#b91c1c", other_liquor: "#d97706", nonliquor: "#64748b" },
+      soft: { wly: "#c05a5a", other_liquor: "#d9a24c", nonliquor: "#94a3b8" },
+    },
+    "01810.HK": {
+      labels: { phone: "智能手机", iot: "IoT与生活消费产品", internet: "互联网服务", other: "其他相关业务", auto: "智能电动汽车及AI等创新业务", total: "合计" },
+      order: ["phone", "iot", "internet", "other", "auto"],
+      colors: { phone: "#2563eb", iot: "#0891b2", internet: "#7c3aed", other: "#94a3b8", auto: "#b91c1c" },
+      soft: { phone: "#5b83c4", iot: "#3f9c8f", internet: "#9563b0", other: "#b0b8c4", auto: "#c05a5a" },
+    },
+  };
+  const _SEG_FALLBACK = { labels: {}, order: [], colors: {}, soft: {} };
+  const _segPalette = ["#2563eb", "#7c3aed", "#0891b2", "#d97706", "#b91c1c", "#64748b"];
+  let SEG_LABELS = { ...(_SEG_PRESETS[symbol] || _SEG_FALLBACK).labels };
+  let SEG_ORDER = [...(_SEG_PRESETS[symbol] || _SEG_FALLBACK).order];
+  let SEG_COLORS = { ...(_SEG_PRESETS[symbol] || _SEG_FALLBACK).colors };
+  let SEG_SOFT_COLORS = { ...(_SEG_PRESETS[symbol] || _SEG_FALLBACK).soft };
   const CONF_LABELS = { high: "高", "medium-high": "中高", medium: "中" };
 
   function esc(v) {
@@ -95,6 +134,18 @@
     _segmentRows = rows || [];
     _profile = profile || SEG_DEFAULT;
     if (!_segmentRows.length) return;
+    // 未预设标的：从数据里的 segment key 动态推导顺序/标签/配色，不隐藏数据。
+    if (!SEG_ORDER.length) {
+      const keys = [...new Set(_segmentRows.map((r) => r.segment))]
+        .filter((k) => k.endsWith("_revenue") && k !== "total_revenue")
+        .map((k) => k.replace(/_revenue$/, ""));
+      SEG_ORDER = keys;
+      keys.forEach((k, i) => {
+        SEG_LABELS[k] = k;
+        SEG_COLORS[k] = _segPalette[i % _segPalette.length];
+        SEG_SOFT_COLORS[k] = _segPalette[i % _segPalette.length];
+      });
+    }
     const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
     const yearSelect = document.getElementById("seg-year");
     const prev = yearSelect.value;
@@ -343,31 +394,50 @@
     if (!node) return;
     const bySeg = {};
     for (const r of _segmentRows) (bySeg[r.segment] ||= {})[r.period] = r;
-    const order = segOrder();
-    const firstSeg = order.find((s) => Object.keys(bySeg[`${s}_revenue`] || {}).length >= 2);
-    if (!firstSeg) return;
-    const years = Object.keys(bySeg[`${firstSeg}_revenue`]).sort();
-    const first = years[0], last = years[years.length - 1];
-    const parts = [];
-    const profitField = _profile.profit_share_field || _profile.profit_field;
-    const profitName = _profile.profit_label;
-    for (const seg of order) {
-      const pts = bySeg[`${seg}_revenue`];
-      if (!pts || !pts[first] || !pts[last]) continue;
-      const r0 = pts[first], r1 = pts[last];
-      const revPart = `${segLabel(seg)}收入占比 ${r0.revenue_share}% → ${r1.revenue_share}%`;
-      const p0 = r0[profitField], p1 = r1[profitField];
-      const profitPart = (p0 != null && p1 != null) ? `，${profitName} ${Number(p0).toFixed(0)} → ${Number(p1).toFixed(0)}${_profile.profit_share_field ? "%" : " 百万元"}` : "";
-      parts.push(revPart + profitPart);
+    // 完全数据驱动：不写死任何标的的分部 key。
+    // 阿里口径用经调整 EBITA（非占比，有负值）；其余优先毛利占比，全缺退化为收入占比。
+    const isEbita = _profile?.profit_field === "ebita";
+    const field = isEbita ? "ebita" : (SEG_ORDER.some((seg) =>
+      Object.values(bySeg[`${seg}_revenue`] || {}).filter((r) => r && r.gross_share != null).length >= 2)
+      ? "gross_share" : "revenue_share");
+    const fieldName = isEbita ? `${_profile.profit_label || "经调整 EBITA"}` :
+      (field === "gross_share" ? "毛利占比" : "收入占比");
+    const unit = isEbita ? " 百万元" : "%";
+
+    const allYears = [...new Set(_segmentRows.map((r) => r.period))].sort();
+    const globalFirst = allYears[0], globalLast = allYears[allYears.length - 1];
+
+    const candidates = [];
+    for (const seg of segOrder()) {
+      const rows = Object.entries(bySeg[`${seg}_revenue`] || {})
+        .filter(([, r]) => r && r[field] != null)
+        .sort(([a], [b]) => a.localeCompare(b));
+      if (rows.length < 2) continue;
+      const [fy, first] = rows[0], [ly, last] = rows[rows.length - 1];
+      const delta = Number(last[field]) - Number(first[field]);
+      if (!isFinite(delta)) continue;
+      candidates.push({ seg, fy, ly, first: Number(first[field]), last: Number(last[field]), delta });
     }
-    let caveat = _profile.profit_share_field
-      ? "。利润口径为毛利占比，比收入占比更能反映利润结构迁移（年报不披露分部净利润）。"
-      : "。利润口径为经调整 EBITA（非 GAAP），有负值分部；分部收入含分部间交易，占比合计可能 >100%。";
+    if (!candidates.length) { node.innerHTML = ""; return; }
+
+    // 取变化幅度最大的 3 条主线，避免长文案淹没图表
+    candidates.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+    const parts = candidates.slice(0, 3).map((c) => {
+      const span = (c.fy !== globalFirst || c.ly !== globalLast) ? `（${esc(c.fy)}→${esc(c.ly)}）` : "";
+      const sign = c.delta > 0 ? "+" : "";
+      const num = isEbita ? (v) => v.toFixed(0) : (v) => v.toFixed(1);
+      return `${esc(segLabel(c.seg))}${fieldName} ${num(c.first)}${unit}→${num(c.last)}${unit}（${sign}${num(c.delta)}${isEbita ? " 百万元" : "pct"}）${span}`;
+    });
+    let caveat = isEbita
+      ? "。利润口径为经调整 EBITA（非 GAAP），有负值分部；分部收入含分部间交易，收入占比合计可能 >100%。"
+      : (field === "gross_share"
+        ? "。毛利占比变化比收入占比更能反映利润结构的迁移（分部净利润通常不披露，毛利为最细可得口径）。"
+        : "。收入占比反映业务结构迁移。");
     const breaks = _profile?.arch_breaks || [];
     if (breaks.length) {
       caveat += ` ⚠ <span style="color:#b45309">${breaks.map((b) => `FY${b.period} 口径变更`).join("、")}，跨断点不可直接比较；灰虚线「合并收入」为唯一可比总量。</span>`;
     }
-    node.innerHTML = `📊 <strong>FY${first}→FY${last} 结构变化</strong>：` + parts.join("；") + caveat;
+    node.innerHTML = `📊 <strong>${esc(globalFirst)}→${esc(globalLast)} 结构变化</strong>：` + parts.join("；") + caveat;
   }
 
   // 用户规模历史曲线：已披露画实线，双情景预测画虚线并接在最后一个已披露点上。
@@ -646,6 +716,18 @@
   }
 
   // ===== 第二条链路：LLM 从财报原文抽取 =====
+  function factItemHtml(f) {
+    return `<div class="rf-item">
+      <div class="rf-claim">${esc(f.claim)}</div>
+      <details class="rf-quote"><summary>财报原文引文 · ${esc(f.period)} · 可信度 ${esc(CONF_LABELS[f.confidence] || f.confidence)}</summary>
+        <blockquote>${esc(f.quote)}</blockquote>
+        <div class="rf-src">来源：${esc(f.source)}
+          ${f.doc_id ? `<a class="rf-jump" href="/document?symbol=${encodeURIComponent(symbol)}&doc=${f.doc_id}&q=${encodeURIComponent(f.quote || "")}&mode=pdf" target="_blank" rel="noopener">跳到财报阅读 ↗</a>` : ""}
+        </div>
+      </details>
+    </div>`;
+  }
+
   function renderReportFacts(facts) {
     const node = document.getElementById("report-facts");
     if (!node) return;
@@ -653,28 +735,40 @@
       node.innerHTML = '<div class="empty-note">尚未抽取财报原文事实。点击上方「抽取财报原文」按钮运行 LLM 抽取。</div>';
       return;
     }
+    const order = ["business_model", "product_mix", "ecosystem", "channel", "tech_patent", "competition", "industry_trend", "policy", "geography"];
+    const dimRank = (d) => { const i = order.indexOf(d); return i < 0 ? 99 : i; };
+    const isInterim = (p) => /(Q[1-4]|H1)$/.test(String(p || ""));
+
+    let html = "";
+    // 最新季报（Q1/H1/Q3）集中展示：按报告期倒序，期内按维度排序
+    const interim = facts.filter((f) => isInterim(f.period));
+    if (interim.length) {
+      const byPeriod = {};
+      for (const f of interim) (byPeriod[f.period] ||= []).push(f);
+      const periods = Object.keys(byPeriod).sort().reverse();
+      html += `<details class="rf-group rf-latest" open>
+        <summary>最新季报速览 <span class="rf-count">${interim.length} 条 · ${periods.map((p) => esc(p)).join(" / ")}</span></summary>
+        <div class="rf-items">`;
+      for (const p of periods) {
+        html += `<div class="rf-period">${esc(p)} <span class="rf-count">${byPeriod[p].length} 条</span></div>`;
+        const items = [...byPeriod[p]].sort((a, b) => dimRank(a.dimension) - dimRank(b.dimension));
+        for (const f of items) html += factItemHtml(f);
+      }
+      html += "</div></details>";
+    }
+
+    // 按维度分组的完整清单；组内按报告期倒序，最新期次排在最前
     const grouped = {};
     for (const f of facts) (grouped[f.dimension] ||= []).push(f);
-    const order = ["business_model", "product_mix", "ecosystem", "channel", "tech_patent", "competition", "industry_trend", "policy", "geography"];
-    let html = "";
     for (const dim of order) {
       const items = grouped[dim];
       if (!items || !items.length) continue;
+      items.sort((a, b) => String(b.period || "").localeCompare(String(a.period || "")));
       const conf = items.filter((f) => f.confidence === "high").length;
       html += `<details class="rf-group" ${dim === "business_model" ? "open" : ""}>
         <summary>${esc(DIM_LABELS[dim] || dim)} <span class="rf-count">${items.length} 条 · 高可信 ${conf}</span></summary>
         <div class="rf-items">`;
-      for (const f of items) {
-        html += `<div class="rf-item">
-          <div class="rf-claim">${esc(f.claim)}</div>
-          <details class="rf-quote"><summary>财报原文引文 · ${esc(f.period)} · 可信度 ${esc(CONF_LABELS[f.confidence] || f.confidence)}</summary>
-            <blockquote>${esc(f.quote)}</blockquote>
-            <div class="rf-src">来源：${esc(f.source)}
-              ${f.doc_id ? `<a class="rf-jump" href="/document?symbol=${encodeURIComponent(symbol)}&doc=${f.doc_id}&q=${encodeURIComponent(f.quote || "")}&mode=pdf" target="_blank" rel="noopener">跳到财报阅读 ↗</a>` : ""}
-            </div>
-          </details>
-        </div>`;
-      }
+      for (const f of items) html += factItemHtml(f);
       html += "</div></details>";
     }
     node.innerHTML = html;
@@ -774,9 +868,11 @@
   async function init() {
     try {
       const data = await getJSON(`/api/stock/${encodeURIComponent(symbol)}/research-dashboard`);
-      // 生态板块标题按公司口径（阿里为电商生态，腾讯为微信生态）。
+      // 生态板块标题按公司口径；未登记标的保持通用标题，避免串场。
       const ecoTitle = document.getElementById("ecosystem-title");
-      if (ecoTitle) ecoTitle.textContent = symbol.startsWith("09988") ? "电商生态与变现场景" : "微信生态与变现场景";
+      if (ecoTitle) ecoTitle.textContent =
+        symbol.startsWith("09988") ? "电商生态与变现场景"
+        : (symbol.startsWith("00700") ? "微信生态与变现场景" : "生态与变现场景");
       renderHero(data);
       renderTopics(data);
       renderMauChart(data);

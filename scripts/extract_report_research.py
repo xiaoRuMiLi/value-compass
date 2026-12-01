@@ -1,7 +1,7 @@
 """从归档财报原文用 LLM 抽取研究事实，落盘并导入 research_facts（第二条数据链路）。
 
 用法：
-    # 抽取并导入最近 3 份年报
+    # 抽取并导入最近 3 份年报 + 最新年度全部季报（Q1/H1/Q3）
     .venv/Scripts/python.exe scripts/extract_report_research.py --symbol 00700.HK
 
     # 只用已缓存的抽取结果重新导入（不再调 LLM）
@@ -48,6 +48,10 @@ def import_extracted(symbol: str, payload: dict) -> int:
         stock_id = repository.get_stock_id(conn, code, market)
         if stock_id is None:
             raise SystemExit(f"股票 {symbol} 不在库中，请先运行 fetch_data")
+        # 快照型数据：先清空旧事实再导入。口径收紧后，旧规则抽出的无关条目不会残留。
+        removed = repository.delete_research_facts_by_topic(conn, stock_id, "report_extracted")
+        if removed:
+            print(f"已清理该标的旧抽取事实 {removed} 条")
         captured_at = payload["captured_at"]
         count = 0
         for fact in payload["facts"]:
@@ -85,7 +89,8 @@ def import_extracted(symbol: str, payload: dict) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="LLM 从财报原文抽取研究事实并入库")
     parser.add_argument("--symbol", default="00700.HK")
-    parser.add_argument("--max-docs", type=int, default=3)
+    parser.add_argument("--max-docs", type=int, default=3,
+                        help="年报份数（默认 3）；最新年度季报 Q1/H1/Q3 固定全部纳入")
     parser.add_argument("--force", action="store_true", help="忽略缓存重新抽取")
     parser.add_argument("--from-cache", action="store_true", help="只用已缓存结果，不调 LLM")
     args = parser.parse_args()

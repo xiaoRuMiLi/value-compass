@@ -40,6 +40,22 @@ class TestSegmentParse(unittest.TestCase):
         for key in _SEG_ORDER:
             self.assertIn(key, result["segments"], f"missing segment {key}")
 
+    def test_segment_revenues_are_distinct_and_reconcile(self):
+        """防回归：名称乱序曾导致所有分部都被赋成合计值，产品线六图重合。"""
+        text = _real_report(2025)
+        if not text:
+            self.skipTest("腾讯 2025 年报归档不存在")
+        result = parse_annual(text, 2025)
+        segs = result["segments"]
+        parts = [segs[k]["revenue"] for k in _SEG_ORDER[:4]]
+        self.assertEqual(len(set(parts)), 4, "四个分部收入不应相同")
+        self.assertNotEqual(segs["total"]["revenue"], segs["vas"]["revenue"])
+        # 勾稽：四分部之和 = 合计（允许 1 百万元舍入差）
+        self.assertLess(
+            abs(sum(parts) - segs["total"]["revenue"]), 1,
+            "四分部之和应等于合计",
+        )
+
     def test_cross_year_consistency(self):
         """2025 年报的上年值应等于 2024 年报的当年值（逐年交叉校验）。"""
         root = paths.project_root() / "data" / "archive" / "documents" / "00700"
@@ -95,6 +111,49 @@ class TestSegmentDashboard(unittest.TestCase):
         vas_2025 = next((r for r in sh if r["segment"] == "vas_revenue" and r["period"] == "2025"), None)
         self.assertIsNotNone(vas_2025)
         self.assertAlmostEqual(vas_2025["gross_share"], 52.6, places=1)
+
+
+class CnProductLineTest(unittest.TestCase):
+    """A 股白酒「分产品」表解析：防金额小数点/拆行标签/勾稽错配回归。"""
+
+    def test_parse_wuliangye_2025_product_lines(self) -> None:
+        from fundamental.services.segment_extract_cn import parse_product_lines, _total_revenue
+
+        path = paths.project_root() / "data/archive/documents/000858/2025/annual_report_2025_report.txt"
+        if not path.exists():
+            self.skipTest("五粮液 2025 年报归档不存在")
+        result = parse_product_lines(path.read_text(encoding="utf-8", errors="ignore"), 2025)
+        segs = result.get("segments") or {}
+        self.assertEqual(set(segs), {"liquor", "wly", "other_liquor"})
+        # 年报披露值（元）：酒类 371.04 亿 / 五粮液产品 279.36 亿 / 其他酒 91.68 亿
+        self.assertAlmostEqual(segs["liquor"]["revenue"] / 1e8, 371.04, places=1)
+        self.assertAlmostEqual(segs["wly"]["revenue"] / 1e8, 279.36, places=1)
+        self.assertAlmostEqual(segs["other_liquor"]["revenue"] / 1e8, 91.68, places=1)
+        # 毛利率优先取年报披露值，不用毛利/收入现算覆盖
+        self.assertAlmostEqual(segs["wly"]["gross_margin"], 89.55, places=1)
+        self.assertAlmostEqual(segs["other_liquor"]["gross_margin"], 66.10, places=1)
+        # 分产品收入须与酒类合计勾稽
+        self.assertAlmostEqual(
+            segs["wly"]["revenue"] + segs["other_liquor"]["revenue"],
+            segs["liquor"]["revenue"], delta=1e4,
+        )
+        self.assertAlmostEqual(_total_revenue(path.read_text(encoding="utf-8", errors="ignore")) / 1e8, 405.29, places=1)
+
+    def test_english_annual_report_product_lines(self) -> None:
+        from fundamental.services.segment_extract_cn import parse_product_lines, _total_revenue
+
+        path = paths.project_root() / "data/archive/documents/000858/2023/annual_report_2023_report.txt"
+        if not path.exists():
+            self.skipTest("五粮液 2023 英文年报归档不存在")
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        result = parse_product_lines(text, 2023)
+        segs = result.get("segments") or {}
+        self.assertIn("wly", segs)
+        self.assertIn("other_liquor", segs)
+        # 英文表标签拆行（Of which: / Wuliangye-branded / Baijiu products）须归一
+        self.assertAlmostEqual(segs["wly"]["revenue"] / 1e8, 628.04, places=1)
+        # 营业总收入取 Operating revenue (RMB)，不是分行业酒类口径
+        self.assertAlmostEqual(_total_revenue(text) / 1e8, 832.72, places=1)
 
 
 if __name__ == "__main__":

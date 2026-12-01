@@ -90,11 +90,20 @@ def _parse_vertical_table(text: str, year: int) -> dict[str, Any]:
     anchor = next((i for i, line in enumerate(lines) if line == "分部收入"), None)
     if anchor is None:
         return {}
+    # 年报 PDF 提取后分部名是分行竖排且可能乱序（如「金融科技及」与「企業服務」
+    # 被其他分部名隔开），靠名字倒推列序会错配。实测各年报该表数字列顺序恒为
+    # 增值服务→营销服务(网络广告)→金融科技及企业服务→其他→合计，且四分部之和
+    # 恰等于合计（已逐年勾稽），故按固定列序赋值；只在锚点前确有分部名标签时
+    # 才认定是分部表，避免把「分部收入」出现在正文其他位置误当表格。
     names = _segment_names_before(lines, anchor)
-    if len(names) < 5:
+    if len(names) < 3:
         return {}
+    names = list(_SEG_ORDER)
     revenue, idx = _five_numbers(lines, anchor + 1)
     if len(revenue) < 5 or any(v is None for v in revenue):
+        return {}
+    # 勾稽：前四个分部之和须等于合计（允许 1 百万元四舍五入差），否则不是分部表
+    if abs(sum(revenue[:4]) - revenue[4]) > 1:
         return {}
     # 毛利表：在「分部收入」锚点之后找「毛利」或「毛利╱（虧）」
     gross_idx = next((i for i in range(idx, min(idx + 20, len(lines)))

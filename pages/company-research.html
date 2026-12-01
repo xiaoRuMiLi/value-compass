@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass · 产品·行业研究</title>
-  <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
-  <link rel="stylesheet" href="/static/css/company-research.css?v=20261130g">
-  <script src="/static/js/api.js?v=20261130b"></script>
-  <script src="/static/js/common.js"></script>
-  <script src="/static/js/nav.js?v=20261130b" defer></script>
+  <link rel="stylesheet" href="/static/css/base.css?v=20261201f">
+  <link rel="stylesheet" href="/static/css/company-research.css?v=20261201f">
+  <script src="/static/js/api.js?v=20261201f"></script>
+  <script src="/static/js/common.js?v=20261201f"></script>
+  <script src="/static/js/nav.js?v=20261201f" defer></script>
 </head>
 <body>
   <main>
@@ -29,7 +29,7 @@
 
     <section class="panel">
       <h2>生意模式与收入结构</h2>
-      <p class="muted">公司靠什么挣钱：分部收入占比与关键投入。金额来自公司业绩公告，占比由同一公告的分部金额计算。分部收入占比与利润贡献见下方「产品线拆解」板块。</p>
+      <p class="muted">公司靠什么挣钱：关键收入与利润指标。金额来自公司业绩公告；分部收入占比与结构变化见下方「产品线拆解」，占比由同一公告的分部金额计算。</p>
       <div id="business-cards" class="metric-grid"></div>
 
       <div class="btree-head">
@@ -76,14 +76,14 @@
 
     <section class="panel">
       <h2>用户规模与生态入口</h2>
-      <p class="muted">官方季度经营数据 + 双情景预测。实线为已披露，虚线为模型外推；合并账户口径含多账户与海外 WeChat。</p>
+      <p class="muted">官方披露的用户与设备规模指标；历史曲线中实线为已披露、虚线为双情景预测，指标卡仅展示已披露值。不同指标统计口径不同，不可直接横向比较。</p>
       <div id="mau-chart" class="chart chart-sm"></div>
       <div id="mau-cards" class="metric-grid"></div>
     </section>
 
     <section class="panel">
-      <h2 id="ecosystem-title">微信生态与变现场景</h2>
-      <p class="muted">视频号、小程序、小游戏等生态活跃度。按财报转述口径展示，各产品月活互不可比。</p>
+      <h2 id="ecosystem-title">生态与变现场景</h2>
+      <p class="muted">按财报转述口径展示的产品与生态活跃度；各指标统计口径不同，数值互不可比。</p>
       <div id="ecosystem-cards" class="metric-grid"></div>
     </section>
 
@@ -91,13 +91,11 @@
       <h2>竞争格局</h2>
       <h3 id="competition-title" class="seg-hint" style="margin:0 0 4px"></h3>
       <div id="competition-chart" class="chart chart-sm"></div>
-      <div id="competition-table" class="scroll"></div>
     </section>
 
     <section class="panel">
       <h2>行业趋势与空间</h2>
       <div id="industry-cards" class="metric-grid"></div>
-      <div id="license-chart" class="chart chart-sm"></div>
       <div id="long-slope" class="long-slope"></div>
     </section>
 
@@ -108,10 +106,10 @@
 
     <section class="panel">
       <h2>LLM 从财报原文抽取（第二条链路）</h2>
-      <p class="muted">与上方互联网结构化数据并行的一条独立链路：模型逐段阅读公司归档年报，抽取产品 / 生意 / 竞争 / 行业事实。每条引文经逐字核验，claim 中的数字必须与引文一致，否则剔除。来源级别 A（一手财报），可信度为该条抽取的确定程度。</p>
+      <p class="muted">与上方互联网结构化数据并行的一条独立链路：模型逐段阅读公司归档年报与最新季度报告，抽取产品 / 生意 / 竞争 / 行业事实。每条引文经逐字核验，claim 中的数字必须与引文一致，否则剔除。来源级别 A（一手财报），可信度为该条抽取的确定程度。<strong>最新季报事实在下方「最新季报速览」集中呈现；分部收入/毛利仍只有年报披露，季报不出分部表。</strong></p>
       <div class="extract-bar">
         <button id="extract-btn" class="btn">抽取财报原文（LLM）</button>
-        <span id="extract-status" class="extract-status">已抽取的结果直接展示；点击按钮可重新抽取最近 3 份年报。</span>
+        <span id="extract-status" class="extract-status">已抽取的结果直接展示；点击按钮可重新抽取最近 3 份年报 + 最新年度全部季报（Q1/H1/Q3）。</span>
       </div>
       <div id="report-facts"></div>
     </section>
@@ -136,6 +134,6 @@
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/company-research.js?v=20261201d"></script>
+  <script src="/static/js/company-research.js?v=20261202a"></script>
 </body>
 </html>

@@ -101,7 +101,9 @@ def _fair_value_note_children(
     return out
 
 
-def _fcf_history(conn: Any, stock_id: int, labels: list[str]) -> dict[str, Any]:
+def _fcf_history(
+    conn: Any, stock_id: int, labels: list[str], code: str = ""
+) -> dict[str, Any]:
     """从抽取表取历史单季 FCF，与报告期对齐；OCF 取财务主表。"""
     fcf_rows = repository.fetch_all(
         conn,
@@ -146,10 +148,16 @@ def _fcf_history(conn: Any, stock_id: int, labels: list[str]) -> dict[str, Any]:
     derived = any(
         r["status"] == "derived" for r in fcf_rows
     ) if fcf_rows else False
-    source = (
-        "A 股现金流量表标准科目差分推导单季 FCF（OCF − 资本开支，单位亿元）；"
-        if derived else "港股财报原文披露单季 FCF（亿元）；"
-    ) + "OCF 为累计数差分出的单季值（亿元）"
+    if derived:
+        source = "现金流量表科目差分推导单季 FCF（OCF − 资本开支，单位亿元）；"
+        if code == "01810":
+            source += (
+                "小米资本开支取财报「资本开支」表總計行：2021-2023 含长期投资支出，"
+                "2024 起为纯分部口径，跨年不可直接比较；"
+            )
+    else:
+        source = "港股财报原文披露单季 FCF（亿元）；"
+    source += "OCF 为累计数差分出的单季值（亿元）"
     return {
         "labels": labels,
         "values": values,
@@ -225,7 +233,7 @@ def build_balance_view(symbol: str) -> dict[str, Any]:
             "note": "公允价值细分取自年报附注，仅年报有值并标注期次；季报不跨期填充。",
         }
         # 历史 FCF 用拆解后的报告期对齐（与三大表同一 x 轴）
-        fcf_history = _fcf_history(conn, stock_id, result["labels"])
+        fcf_history = _fcf_history(conn, stock_id, result["labels"], code=code)
         fcf_history["yearly"] = aggregate_fcf_yearly(
             fcf_history["labels"], fcf_history["values"], fcf_history["ocf_cumulative"]
         )

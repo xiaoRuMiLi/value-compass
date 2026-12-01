@@ -16,11 +16,11 @@ from fundamental.utils.symbols import parse_symbol
 
 TOPIC_TITLES = {
     "business_model": "生意模式与收入结构",
-    "user_metrics_history": "用户规模与生态入口",
-    "ecosystem": "微信生态与变现场景",
+    "user_metrics_history": "渠道规模与用户触点",
+    "ecosystem": "生态与变现场景",
     "competition": "竞争格局",
     "industry_trend": "行业趋势与空间",
-    "policy_tech": "政策环境与技术实力",
+    "policy_tech": "政策环境与经营环境",
 }
 
 
@@ -71,8 +71,154 @@ def _check(
             "detail": detail, "status": status}
 
 
-def _cross_checks(metrics: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+def _cross_checks_cn(metrics: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """A 股白酒交叉验证：只用带出处数值可复算的规则；算不出来不生成。"""
+    checks: list[dict[str, str]] = []
+
+    # C1：分产品收入与营业总收入勾稽（2025 年报，一手口径）
+    total = _number(metrics, "revenue_total")
+    wly = _number(metrics, "revenue_wly_brand")
+    other = _number(metrics, "revenue_other_liquor")
+    liquor = _number(metrics, "revenue_liquor")
+    if total and wly and other and liquor:
+        gap = liquor - (wly + other)
+        checks.append(_check(
+            "CC001", "分产品收入与酒类合计勾稽",
+            "通过" if abs(gap) < 0.05 else "不通过",
+            f"五粮液产品 {wly:.2f} + 其他酒产品 {other:.2f} = {wly + other:.2f} 亿元，"
+            f"vs 年报酒类合计 {liquor:.2f} 亿元，差额 {gap:.2f} 亿元；"
+            f"酒类占营业总收入 {liquor / total * 100:.2f}%（年报披露 91.55%）。",
+            "ok" if abs(gap) < 0.05 else "warning",
+        ))
+
+    # C2：渠道口径 —— 经销+直销应等于酒类收入
+    direct = _number(metrics, "revenue_direct")
+    distributor = _number(metrics, "revenue_distributor")
+    if liquor and direct and distributor:
+        gap = liquor - (direct + distributor)
+        checks.append(_check(
+            "CC002", "经销+直销与酒类收入勾稽",
+            "通过" if abs(gap) < 0.05 else "不通过",
+            f"经销 {distributor:.2f} + 直销 {direct:.2f} = {direct + distributor:.2f} 亿元，"
+            f"vs 酒类合计 {liquor:.2f} 亿元，差额 {gap:.2f} 亿元；"
+            "直销毛利率高于经销，但占比提升不等于利润改善。",
+            "ok" if abs(gap) < 0.05 else "warning",
+        ))
+
+    # C3：逆势分化 —— 五粮液增速 vs 行业整体（不同口径并列，不推导市占率）
+    wly_yoy = _number(metrics, "yoy_wly_2026h1")
+    ind_yoy = _number(metrics, "listed_revenue_yoy_2026h1")
+    if wly_yoy is not None and ind_yoy is not None:
+        checks.append(_check(
+            "CC003", "公司增速 vs 上市酒企整体：口径并列",
+            f"领先 {wly_yoy - ind_yoy:.2f}pct",
+            f"五粮液 2026H1 营收同比 {wly_yoy:+.2f}%（公司半年报），"
+            f"20 家上市酒企整体 {ind_yoy:+.2f}%（Wind 汇总）。"
+            "两者均为营业总收入口径但样本不同；五粮液高增长含 2025H1 收入确认调整后的低基数，"
+            "不可外推为常态增速。",
+            "warning",
+        ))
+
+    # C4：行业量价背离 —— 产量/收入/利润同比并列
+    output_yoy = _number(metrics, "baijiu_output_yoy_2025")
+    rev_yoy = _number(metrics, "industry_revenue_yoy_2025")
+    profit_yoy = _number(metrics, "industry_profit_yoy_2025")
+    if output_yoy is not None and rev_yoy is not None and profit_yoy is not None:
+        checks.append(_check(
+            "CC004", "白酒行业量、收、利同步下行",
+            f"产量 {output_yoy:+.1f}% / 收入 {rev_yoy:+.1f}% / 利润 {profit_yoy:+.1f}%",
+            f"2025 规上白酒产量同比 {output_yoy:+.1f}%（国家统计局），"
+            f"销售收入 {rev_yoy:+.1f}%、利润 {profit_yoy:+.1f}%（中国酒业协会）。"
+            "三个指标口径不同（实物量/收入/利润），只并列展示周期方向，不互相推导。",
+        ))
+
+    # C5：集中度 —— TOP5 营收占比与净利占比并列（净利占比写在 caliber，不编数值）
+    top5 = _number(metrics, "top5_share_2026h1")
+    if top5:
+        checks.append(_check(
+            "CC005", "行业集中：TOP5 营收占比",
+            f"{top5:.2f}%",
+            f"2026H1 TOP5 营收占 20 家上市酒企 {top5:.2f}%（2025 年 79.29%），"
+            "同期净利占比 90.5%（Wind 汇总，仅作文字并列，未单列为数值指标）。"
+            "集中度上升发生在行业收缩期，不代表个体公司确定性提升。",
+        ))
+    return checks
+
+
+def _cross_checks_xiaomi(metrics: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """小米交叉验证：只用带出处数值可复算的规则；算不出来不生成。"""
+    checks: list[dict[str, str]] = []
+
+    total = _number(metrics, "revenue_total")
+    auto = _number(metrics, "revenue_auto")
+    phone = _number(metrics, "revenue_phone")
+    phone_aiot = _number(metrics, "revenue_phone_aiot")
+    if total and auto is not None:
+        share = auto / total * 100
+        checks.append(_check(
+            "CCX01", "汽车业务收入占比：第二增长曲线有多重",
+            f"占总收入 {share:.1f}%",
+            f"智能电动汽车及AI等创新业务收入 {auto:.0f} 亿元 / 集团总收入 {total:.2f} 亿元 = {share:.1f}%。"
+            "该分部 2024 年才单独披露，占比抬升来自业务放量而非会计口径变更；"
+            "但毛利率 24.3% 含AI等创新业务，不能视作纯汽车毛利率。",
+        ))
+    if total and phone is not None:
+        share = phone / total * 100
+        checks.append(_check(
+            "CCX02", "手机收入占比：还是不是一家手机公司",
+            f"占总收入 {share:.1f}%",
+            f"智能手机收入 {phone:.0f} 亿元 / 集团总收入 {total:.2f} 亿元 = {share:.1f}%。"
+            "叠加汽车占比后可看出收入结构从单一手机向『人车家』迁移；"
+            "手机×AIoT 分部含 IoT/互联网/其他，不可把该分部整体当作手机收入。",
+        ))
+    if phone_aiot is not None and auto is not None and total:
+        gap = total - phone_aiot - auto
+        checks.append(_check(
+            "CCX03", "两大分部与总收入勾稽",
+            "通过" if abs(gap) < 1 else "不通过",
+            f"手机×AIoT {phone_aiot:.0f} 亿元 + 智能电动汽车及AI等创新业务 {auto:.0f} 亿元 = "
+            f"{phone_aiot + auto:.0f} 亿元，vs 总收入 {total:.2f} 亿元，差额 {gap:.2f} 亿元（取整误差）。",
+            "ok" if abs(gap) < 1 else "warning",
+        ))
+    rd = _number(metrics, "rd_spend")
+    if rd and total:
+        intensity = rd / total * 100
+        checks.append(_check(
+            "CCX04", "研发投入强度",
+            f"占收入 {intensity:.1f}%",
+            f"研发开支 {rd:.0f} 亿元 / 总收入 {total:.2f} 亿元 = {intensity:.1f}%；"
+            "过去五年累计研发 1,055 亿元、未来五年公司指引超 2,000 亿元（指引非既成事实）。",
+        ))
+    intl_share = _number(metrics, "overseas_internet_share")
+    if intl_share is not None:
+        checks.append(_check(
+            "CCX05", "互联网服务的境外敞口",
+            f"境外占比 {intl_share:.1f}%",
+            f"境外互联网收入占整体互联网收入 {intl_share:.1f}%，创年度新高。"
+            "互联网服务毛利率 76.5% 为集团利润压舱石，但境外占比抬升带来汇率与合规敞口，"
+            "占比高不等于利润高，需结合绝对额判断。",
+        ))
+    idc = _number(metrics, "global_share_idc")
+    omdia = _number(metrics, "global_share_omdia")
+    if idc is not None and omdia is not None:
+        checks.append(_check(
+            "CCX06", "全球手机份额：两家机构并列",
+            f"IDC {idc:.1f}% / Omdia {omdia:.1f}%",
+            f"IDC 口径小米 2025 全球份额 {idc:.1f}%、Omdia 口径 {omdia:.1f}%，"
+            "数值接近但机构口径不同；并列展示，不取平均、不择一，也不可据此推算精确出货量。",
+            "warning",
+        ))
+    return checks
+
+
+def _cross_checks(
+    metrics: dict[str, dict[str, Any]], market: str = "HK", code: str = ""
+) -> list[dict[str, str]]:
     """用带出处的数值做可复算的对账；算不出来就明说，不编。"""
+    if market in ("SH", "SZ"):
+        return _cross_checks_cn(metrics)
+    if code == "01810":
+        return _cross_checks_xiaomi(metrics)
     checks: list[dict[str, str]] = []
 
     parts = ["revenue_vas", "revenue_marketing", "revenue_fintech", "revenue_other"]
@@ -161,15 +307,16 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
                     "uncertain": [], "cross_checks": [], "sources": [],
                     "report_facts": [], "segment_history": []}
         rows = repository.list_research_facts(conn, stock_id)
-        # 财报引文跳转：按「报告期 + 年报」反查 documents.id，供阅读器定位高亮。
-        doc_id_by_period: dict[str, int] = {}
+        # 财报引文跳转：按文档标题反查 documents.id。
+        # 季报 period 只有年份（抽取时另带 Q1/H1/Q3 后缀），按报告期匹配会跳到年报，
+        # 因此改用导入时写入的「财报原文：<doc_title>」精确匹配。
+        doc_id_by_title: dict[str, int] = {}
         for d in repository.fetch_all(
             conn,
-            "SELECT id, period FROM documents WHERE stock_id = ? "
-            "AND doc_type = 'annual_report' ORDER BY period DESC",
+            "SELECT id, title FROM documents WHERE stock_id = ? ORDER BY period DESC",
             (stock_id,),
         ):
-            doc_id_by_period.setdefault(str(d["period"]), d["id"])
+            doc_id_by_title.setdefault(f"财报原文：{d['title']}", d["id"])
     finally:
         conn.close()
 
@@ -217,7 +364,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
                 "caliber": row["caliber"],
                 "source": row["source_name"],
                 "url": row["source_url"],
-                "doc_id": doc_id_by_period.get(str(row["period"])),
+                "doc_id": doc_id_by_title.get(str(row["source_name"])),
                 "captured_at": row["captured_at"],
             })
             all_sources[(row["source_name"], row["source_url"])] = {
@@ -279,9 +426,19 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
         )
     else:
         segment_note = (
-            "收入/毛利为年报披露原值；毛利率、收入占比、毛利占比均现算（与年报披露值核对一致）。"
-            "腾讯年报不披露分部经营利润/净利润，因此「利润占比」只能以毛利占比近似，"
-            "不可当作净利润占比。"
+            "收入/毛利为年报披露原值；毛利率优先取年报披露值、无披露时现算，"
+            "收入占比/毛利占比现算（与年报披露口径核对一致）。"
+            "年报不披露分产品线经营利润/净利润，不可把毛利占比当作净利润占比。"
+            + ("五粮液等 A 股：非酒类收入=营业总收入−酒类收入（代码反推），毛利率未披露留空；"
+               "2023 年为英文年报，占比分母为酒类口径，跨年以收入绝对值为准。"
+               "⚠ 五粮液 2025 年调整部分业务收入确认核算并追溯更正 2025Q1-Q3，"
+               "2025 收入/产品线金额与 2024 不可直接同比；2026H1 高增长含低基数，不可外推。"
+               if market in ("SH", "SZ")
+               else ("小米 2024 年起分部口径变更：新增智能电动汽车及AI等创新业务，旧年份无该分部留空；"
+                     "2021-2023 手机/IoT/互联网/其他四分部与 2024+ 口径不可直接跨年比较。"
+                     "年报不披露分部经营利润/净利润，利润占比以毛利占比近似。"
+                     if code == "01810"
+                     else "腾讯年报不披露分部经营利润/净利润，利润占比以毛利占比近似。"))
         )
 
     # 分部画像：告诉前端分部顺序/标签与利润口径字段，避免前端写死腾讯分部 key。
@@ -324,7 +481,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
         "sources": list(all_sources.values()),
         "conflicts": _load_conflicts(code),
         "uncertain": _load_uncertain(code),
-        "cross_checks": _cross_checks(flat_metrics),
+        "cross_checks": _cross_checks(flat_metrics, market, code),
         "report_facts": report_facts,
         "segment_history": segment_history,
         "segment_note": segment_note,

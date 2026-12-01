@@ -29,8 +29,12 @@ from fundamental.utils.prompts import load_prompt
 
 _logger = get_logger(__name__)
 
-_VERSION = 1
+# v3：收紧为「产品/行业」口径 + 纳入最新年度季报（Q1/H1/Q3）。
+_VERSION = 3
 _TOPIC = "report_extracted"
+_DOC_TYPES = ("annual_report", "q1_report", "semi_report", "q3_report")
+# 季报 period 只有年份，补季度后缀便于页面区分；年报保持原报告期。
+_PERIOD_SUFFIX = {"q1_report": "Q1", "semi_report": "H1", "q3_report": "Q3"}
 _ALLOWED_DIMENSIONS = {
     "business_model", "product_mix", "ecosystem", "channel", "tech_patent",
     "competition", "industry_trend", "policy", "geography",
@@ -42,11 +46,21 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _archive_docs(symbol: str) -> list[dict[str, Any]]:
-    """从 documents 表取该标的已归档、有 txt 的年报。
+def _select_doc_rows(rows: list[dict[str, Any]], max_docs: int) -> list[dict[str, Any]]:
+    """纯函数：最近 max_docs 份年报 + 最新年度全部季报，供单测固定口径。"""
+    annual = [r for r in rows if r["doc_type"] == "annual_report"][:max_docs]
+    interim_periods = [str(r["period"]) for r in rows if r["doc_type"] != "annual_report"]
+    latest_interim = max(interim_periods, default=None)
+    interim = [r for r in rows
+               if r["doc_type"] != "annual_report" and str(r["period"]) == latest_interim]
+    return annual + interim
 
-    产品/生意/竞争/行业的事实几乎都在年报的管理层讨论与分析（MD&A）里，
-    季报主要是财务附注，抽不到产业信息。因此只取 annual_report，按报告期倒序。
+
+def _archive_docs(symbol: str, max_docs: int = 3) -> list[dict[str, Any]]:
+    """最近 max_docs 份年报 + 最新年度的全部季报（Q1/H1/Q3）。
+
+    年报覆盖长期结构与战略，季报覆盖当期业务进展（新游戏、AI、视频号等），
+    两者都是产品/行业事实的一手来源。季报 period 只有年份，补季度后缀区分。
     """
     from fundamental.storage import db, repository
     from fundamental.utils.symbols import parse_symbol
@@ -60,24 +74,27 @@ def _archive_docs(symbol: str) -> list[dict[str, Any]]:
         rows = repository.fetch_all(
             conn,
             "SELECT id, doc_type, period, title, source_url, local_path "
-            "FROM documents WHERE stock_id = ? AND doc_type = 'annual_report' "
+            "FROM documents WHERE stock_id = ? AND doc_type IN (?, ?, ?, ?) "
             "ORDER BY period DESC, id DESC",
-            (stock_id,),
+            (stock_id, *_DOC_TYPES),
         )
     finally:
         conn.close()
 
+    selected = _select_doc_rows(rows, max_docs)
+
     out: list[dict[str, Any]] = []
-    for row in rows:
+    for row in selected:
         local = row["local_path"]
         if not local:
             continue
         txt = Path(local).with_suffix(".txt")
         if not txt.is_file():
             continue
+        suffix = _PERIOD_SUFFIX.get(row["doc_type"], "")
         out.append({
             "doc_id": row["id"], "doc_type": row["doc_type"],
-            "period": row["period"], "title": row["title"],
+            "period": f"{row['period']}{suffix}", "title": row["title"],
             "source_url": row["source_url"] or "", "txt_path": txt,
         })
     return out
@@ -106,6 +123,31 @@ def _claim_numbers_in_quote(claim: str, quote: str) -> bool:
         if number.replace(",", "") not in quote_flat.replace(",", ""):
             return False
     return True
+
+
+# 负向清单：与产品/行业无关的财务、资本运作、会计科目主题。命中即剔除（提示词已禁止，代码兜底）。
+_OFF_TOPIC_KEYWORDS = (
+    "回购", "购回", "派息", "股息", "分红", "股本", "股份酬金", "股权激励",
+    "应收账款", "应付账款", "赊账期", "商誉", "减值", "折旧", "摊销",
+    "公允价值", "处置及视同处置", "处置收益", "补贴及退税", "捐款",
+    "罚款", "诉讼", "非国际财务报告准则", "审计", "理财投资", "财务报表",
+)
+# 纯财务业绩句：「收入/毛利/利润 同比增长 X% 至 Y 亿元」，且没有具体业务名时，不算产品/行业事实。
+_PURE_FINANCE_RE = re.compile(r"(收入|营收|毛利|溢利|净利润|利润)[^。；]{0,24}(同比|增长|增加|上升)[^。；]{0,12}\d")
+_BUSINESS_HINT_RE = re.compile(
+    r"(增值服务|营销服务|金融科技|企业服务|网络广告|游戏|云服务|视频号|微信小店|"
+    r"小程序|支付|社交网络|广告|电商|订阅)"
+)
+
+
+def _is_off_topic(claim: str) -> bool:
+    """判定是否偏离「产品/行业」口径——代码出规则，不依赖模型自觉。"""
+    text = claim or ""
+    if any(word in text for word in _OFF_TOPIC_KEYWORDS):
+        return True
+    if _PURE_FINANCE_RE.search(text) and not _BUSINESS_HINT_RE.search(text):
+        return True
+    return False
 
 
 def _extract_one_segment(segment: dict[str, str], doc: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
@@ -149,6 +191,11 @@ def _extract_one_segment(segment: dict[str, str], doc: dict[str, Any], symbol: s
             confidence = "medium"
         if dimension not in _ALLOWED_DIMENSIONS or not claim or not quote:
             continue
+        # 闸 0：产品/行业口径（代码兜底，提示词负向清单的确定性版本）
+        if _is_off_topic(claim):
+            _logger.info("剔除非产品/行业事实（doc=%s seg=%s dim=%s）: %s",
+                         doc["doc_id"], segment["index"], dimension, claim[:40])
+            continue
         # 闸 1：引文逐字核验（忽略空白）
         if not _quote_verified(quote, segment["text"]):
             _logger.info("剔除未核验引文（doc=%s seg=%s dim=%s）",
@@ -180,13 +227,13 @@ def extract_report_facts(
     segment_chars: int = 12000,
     force: bool = False,
 ) -> dict[str, Any]:
-    """主入口：从最近 N 份归档年报抽取事实，返回可落盘的结果字典。
+    """主入口：从最近 N 份年报 + 最新年度全部季报抽取事实。
 
-    max_docs 默认 3（最近 3 个报告期），足够覆盖产品/竞争/趋势的演变，
-    同时控制 LLM 调用量与上下文预算。
+    max_docs 控制年报份数（默认 3），季报固定取最新年度的 Q1/H1/Q3，
+    兼顾长期结构与当期进展，同时控制 LLM 调用量。
     """
     code, _market = symbol.split(".")[0], symbol.split(".")[-1]
-    docs = _archive_docs(symbol)[:max_docs]
+    docs = _archive_docs(symbol, max_docs)
     result: dict[str, Any] = {
         "topic": _TOPIC,
         "symbol": symbol,
