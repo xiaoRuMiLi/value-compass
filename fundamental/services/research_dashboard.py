@@ -71,8 +71,86 @@ def _check(
             "detail": detail, "status": status}
 
 
-def _cross_checks_cn(metrics: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+def _cross_checks_maotai(metrics: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """茅台交叉验证：只用带出处数值可复算的规则；算不出来不生成。"""
+    checks: list[dict[str, str]] = []
+
+    # CM1：分产品收入与酒类合计勾稽（2025 年报，一手口径）
+    maotai = _number(metrics, "revenue_maotai")
+    series = _number(metrics, "revenue_series_liquor")
+    liquor = _number(metrics, "revenue_liquor")
+    total = _number(metrics, "revenue_total")
+    if maotai is not None and series is not None and liquor:
+        gap = liquor - (maotai + series)
+        checks.append(_check(
+            "CCM1", "分产品收入与酒类合计勾稽",
+            "通过" if abs(gap) < 0.5 else "不通过",
+            f"茅台酒 {maotai:.2f} + 其他系列酒 {series:.2f} = {maotai + series:.2f} 亿元，"
+            f"vs 年报酒类合计 {liquor:.2f} 亿元，差额 {gap:.2f} 亿元；"
+            + (f"酒类占营业总收入 {liquor / total * 100:.2f}%（年报披露口径）。" if total else ""),
+            "ok" if abs(gap) < 0.5 else "warning",
+        ))
+
+    # CM2：直销+批发与酒类收入勾稽（2025 年报）
+    direct = _number(metrics, "revenue_direct")
+    wholesale = _number(metrics, "revenue_wholesale")
+    if liquor and direct is not None and wholesale is not None:
+        gap = liquor - (direct + wholesale)
+        checks.append(_check(
+            "CCM2", "直销+批发代理与酒类收入勾稽",
+            "通过" if abs(gap) < 0.5 else "不通过",
+            f"直销 {direct:.2f} + 批发代理 {wholesale:.2f} = {direct + wholesale:.2f} 亿元，"
+            f"vs 酒类合计 {liquor:.2f} 亿元，差额 {gap:.2f} 亿元。"
+            "2025 直销收入首次超过批发代理（占比 50.1%），是渠道结构历史性拐点；"
+            "直销占比提升不等于净利润同比例改善。",
+            "ok" if abs(gap) < 0.5 else "warning",
+        ))
+
+    # CM3：茅台酒毛利率显著高于系列酒（产品结构决定利润结构）
+    gm_maotai = _number(metrics, "gross_margin_maotai")
+    gm_series = _number(metrics, "gross_margin_series")
+    if gm_maotai is not None and gm_series is not None:
+        checks.append(_check(
+            "CCM3", "茅台酒 vs 系列酒毛利率",
+            f"价差 {gm_maotai - gm_series:.2f}pct",
+            f"2025 年报茅台酒毛利率 {gm_maotai:.2f}%、其他系列酒 {gm_series:.2f}%，"
+            "两者相差约 17pct；系列酒收入下滑对整体毛利率的拖累小于对收入规模的拖累。"
+            "毛利率均为年报披露值，非代码推算。",
+        ))
+
+    # CM4：行业量价利背离（与五粮液共享行业指标，口径并列不推导）
+    output_yoy = _number(metrics, "baijiu_output_yoy_2025")
+    rev_yoy = _number(metrics, "industry_revenue_yoy_2025")
+    profit_yoy = _number(metrics, "industry_profit_yoy_2025")
+    if output_yoy is not None and rev_yoy is not None and profit_yoy is not None:
+        checks.append(_check(
+            "CCM4", "白酒行业量、收、利同步下行",
+            f"产量 {output_yoy:+.1f}% / 收入 {rev_yoy:+.1f}% / 利润 {profit_yoy:+.1f}%",
+            f"2025 规上白酒产量同比 {output_yoy:+.1f}%（国家统计局），"
+            f"销售收入 {rev_yoy:+.1f}%、利润 {profit_yoy:+.1f}%（中国酒业协会）。"
+            "三个指标口径不同（实物量/收入/利润），只并列展示周期方向，不互相推导。",
+        ))
+
+    # CM5：i茅台放量 vs 传统渠道收缩（半年累计，不与全年混比）
+    imoutai_h1 = _number(metrics, "revenue_imoutai_2026h1")
+    imoutai_share = _number(metrics, "imoutai_share_2026h1")
+    if imoutai_h1 is not None and imoutai_share is not None:
+        checks.append(_check(
+            "CCM5", "i茅台 2026H1 放量与收入占比",
+            f"{imoutai_h1:.2f} 亿元，占营业总收入 {imoutai_share:.2f}%",
+            f"2026H1 i茅台酒类不含税收入 {imoutai_h1:.2f} 亿元（中报），"
+            f"占营业总收入 {imoutai_share:.2f}%，同比 +274.18%；"
+            "半年累计不可与 2025 全年 130.31 亿元直接比较。"
+            "i茅台放量相当程度是渠道利润再分配，而非纯需求创造。",
+            "warning",
+        ))
+    return checks
+
+
+def _cross_checks_cn(metrics: dict[str, dict[str, Any]], code: str = "") -> list[dict[str, str]]:
     """A 股白酒交叉验证：只用带出处数值可复算的规则；算不出来不生成。"""
+    if code == "600519":
+        return _cross_checks_maotai(metrics)
     checks: list[dict[str, str]] = []
 
     # C1：分产品收入与营业总收入勾稽（2025 年报，一手口径）
@@ -216,7 +294,7 @@ def _cross_checks(
 ) -> list[dict[str, str]]:
     """用带出处的数值做可复算的对账；算不出来就明说，不编。"""
     if market in ("SH", "SZ"):
-        return _cross_checks_cn(metrics)
+        return _cross_checks_cn(metrics, code)
     if code == "01810":
         return _cross_checks_xiaomi(metrics)
     checks: list[dict[str, str]] = []
@@ -464,14 +542,26 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
             "arch_breaks": [{"period": p, "note": n} for p, n in arch_breaks],
         }
     else:
+        # 通用：从实际分部数据推导顺序与标签，不写死任何标的的 key。
+        seg_keys = [s["segment"].replace("_revenue", "") for s in segment_history
+                    if s["segment"].endswith("_revenue") and s["segment"] != "total_revenue"]
+        # 按最新年份收入降序，主产品线在前、补充项在后
+        latest_year = max((s["period"] for s in segment_history), default="")
+        seg_keys = sorted(set(seg_keys), key=lambda k: -next(
+            (s.get("value_num") or s.get("revenue") or 0) for s in segment_history
+            if s["segment"] == f"{k}_revenue" and s["period"] == latest_year))
+        profile_labels = {
+            "vas": "增值服务", "marketing": "营销服务", "fintech": "金融科技及企业服务",
+            "other": "其他", "maotai": "茅台酒", "series_liquor": "其他系列酒",
+            "wly": "五粮液产品", "other_liquor": "其他酒产品", "nonliquor": "非酒类产品",
+            "phone": "智能手机", "iot": "IoT与生活消费产品", "internet": "互联网服务",
+            "auto": "智能电动汽车及AI等创新业务",
+        }
         seg_profile = {
             "profit_field": "gross_profit", "profit_margin_field": "gross_margin",
             "profit_share_field": "gross_share", "profit_label": "毛利", "margin_label": "毛利率",
-            "order": ["vas", "marketing", "fintech", "other"],
-            "labels": {
-                "vas": "增值服务", "marketing": "营销服务",
-                "fintech": "金融科技及企业服务", "other": "其他",
-            },
+            "order": seg_keys,
+            "labels": {k: profile_labels.get(k, k) for k in seg_keys},
         }
 
     return {

@@ -475,6 +475,15 @@ class TestPrompt(unittest.TestCase):
         self.assertIn("护城河", text)
         self.assertIn("sections", text)
 
+    def test_interpretive_prompts_share_judgment_rules(self):
+        for name in ("peer_comparison", "rough_valuation", "cash_retention", "research_interpret", "financial_forensics", "drift_current"):
+            text = load_prompt(name)
+            self.assertIn("通用判断准则", text)
+            self.assertIn("禁止同义反复", text)
+        # 抽取/摘录场景必须逐字忠实原文，不能被"独立判断"准则放开。
+        self.assertNotIn("通用判断准则", load_prompt("financial_extract"))
+        self.assertNotIn("通用判断准则", load_prompt("report_digest"))
+
     def test_master_prompts_cover_full_framework(self):
         buffett = load_prompt("masters/buffett")
         for keyword in ("股东盈余", "护城河", "资本配置", "一美元", "长期持有者"):

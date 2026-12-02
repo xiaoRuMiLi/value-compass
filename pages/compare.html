@@ -3,16 +3,121 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>value-compass · 多股对比</title>
+  <title>value-compass · 同业对比</title>
   <link rel="stylesheet" href="/static/css/base.css?v=20261125f">
+  <link rel="stylesheet" href="/static/css/compare.css?v=20261202l">
   <script src="/static/js/api.js?v=20261130b"></script>
   <script src="/static/js/common.js"></script>
   <script src="/static/js/nav.js?v=20261130b" defer></script>
 </head>
 <body>
   <main>
-    <section class="panel"><div class="scroll"><table id="table"></table></div></section>
+    <section class="panel">
+      <h2>同业对比 <span class="muted" id="cmp-industry"></span></h2>
+      <p class="muted">不同颜色映射不同公司；所有数字由代码按同一口径算出，LLM 只做解释。点击标签可切换标的；结果按组合缓存在本机，重开页面不会重复调用模型。</p>
+      <div class="cmp-toolbar">
+        <div class="cmp-chips" id="cmp-chips"></div>
+        <div class="cmp-controls">
+          <select id="cmp-method" title="买入溢价采用的内在价值方法">
+            <option value="relative">溢价口径：相对估值</option>
+            <option value="graham">溢价口径：格雷厄姆</option>
+            <option value="ddm">溢价口径：股利折现</option>
+            <option value="dcf">溢价口径：现金流折现</option>
+          </select>
+          <select id="cmp-window" title="历史序列显示区间">
+            <option value="5">近 5 年</option>
+            <option value="10" selected>近 10 年</option>
+            <option value="0">全部</option>
+          </select>
+          <button type="button" class="cmp-refresh-btn cmp-refresh-all" id="cmp-refresh-all"
+                  title="重新取数并重新生成全部解读（会调用模型）">↻ 刷新全部资料</button>
+        </div>
+      </div>
+      <div class="cmp-hint" id="cmp-hint"></div>
+    </section>
+
+    <section class="panel" id="verdict-panel">
+      <h2>结论速览 · 谁更值得下手 <span class="muted" id="verdict-meta"></span>
+        <button type="button" class="cmp-refresh-btn cmp-verdict-refresh" title="只重新生成文字结论，图表数据不变">↻ 仅重算结论</button>
+      </h2>
+      <div id="verdict-box"><p class="muted">正在生成对比结论…</p></div>
+    </section>
+
+    <section class="panel">
+      <h2>1 · 销售收入历年变化与增速</h2>
+      <p class="muted">左为营收绝对值（亿元），右为同比增速（%）；上期缺失或为负时增速断线，不以 0 补位。</p>
+      <div class="cmp-grid2">
+        <div id="cmp-revenue" class="chart cmp-chart"></div>
+        <div id="cmp-revenue-growth" class="chart cmp-chart"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>2 · 盈利能力与现金流</h2>
+      <p class="muted">左为当期值，右为同比增速（%）；切换指标时两图同步更新。增速在上期缺失或为负时断线，不以 0 补位。</p>
+      <div class="tabs" id="cmp-metric-tabs">
+        <button class="tab active" data-metric="roe">ROE</button>
+        <button class="tab" data-metric="net_profit">净利润</button>
+        <button class="tab" data-metric="ocf">经营现金流</button>
+        <button class="tab" data-metric="fcf">自由现金流</button>
+      </div>
+      <div class="cmp-metrics" id="cmp-metric-cards"></div>
+      <div class="cmp-grid2">
+        <div id="cmp-metric-chart" class="chart cmp-chart"></div>
+        <div id="cmp-metric-growth" class="chart cmp-chart"></div>
+      </div>
+      <p class="muted" id="cmp-metric-note"></p>
+    </section>
+
+    <section class="panel">
+      <h2>3 · 估值：市盈率 / 市净率 与买入溢价</h2>
+      <p class="muted">PE/PB 为日频历史序列；每股内在价值、溢价金额与计算逻辑见下表（正为买贵、负为安全边际）。</p>
+      <div class="cmp-grid2">
+        <div id="cmp-pe" class="chart cmp-chart"></div>
+        <div id="cmp-premium" class="chart cmp-chart"></div>
+      </div>
+      <div id="cmp-premium-table" class="cmp-premium-detail"></div>
+      <div class="cmp-rough-panel">
+        <div class="cmp-rough-head">
+          <h3>毛估估 · 除开现金，花多少钱买下了这家公司</h3>
+          <button type="button" class="cmp-refresh-btn" id="cmp-rough-refresh"
+                  title="只重新生成毛估估文字，图表数据不变">↻ 仅重算毛估估</button>
+          <span class="muted" id="cmp-rough-meta"></span>
+        </div>
+        <div id="cmp-rough-box" class="cmp-rough-box"><p class="muted">正在生成毛估估解读…</p></div>
+        <div id="cmp-rough-data" class="cmp-rough-data"></div>
+      </div>
+      <div class="cmp-grid2">
+        <div id="cmp-pb" class="chart cmp-chart"></div>
+        <div id="cmp-moat-box" class="cmp-moat-box"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>4 · 历史股价与行业周期位置</h2>
+      <div class="tabs" id="cmp-price-tabs">
+        <button class="tab active" data-view="absolute">绝对股价</button>
+        <button class="tab" data-view="normalized">归一化（起点=100）</button>
+      </div>
+      <div id="cmp-price" class="chart cmp-chart"></div>
+      <p class="muted" id="cmp-cycle-note"></p>
+    </section>
+
+    <section class="panel">
+      <h2>5 · LLM 深度结论
+        <button type="button" class="cmp-refresh-btn cmp-verdict-refresh" title="只重新生成文字结论，图表数据不变">↻ 仅重算结论</button>
+      </h2>
+      <div id="cmp-dimensions" class="cmp-grid4"></div>
+      <div id="cmp-verdict-detail" class="cmp-detail"></div>
+    </section>
+
+    <section class="panel">
+      <h2>口径与数据来源</h2>
+      <ul id="cmp-notes" class="cmp-notes"></ul>
+    </section>
   </main>
-  <script src="/static/js/compare.js"></script>
+
+  <script src="/static/js/vendor/echarts.min.js"></script>
+  <script src="/static/js/compare.js?v=20261202l"></script>
 </body>
 </html>

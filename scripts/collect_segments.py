@@ -34,11 +34,16 @@ _YEARS = [2025, 2024, 2023, 2022, 2021, 2020]
 _SEG_EN = {"vas": "vas", "marketing": "marketing", "fintech": "fintech", "other": "other", "total": "total"}
 
 # A 股白酒产品线：细分优先，酒类合计与非酒类作补充（前端按 SEG_ORDER 展示）
-_CN_LABELS = {
+_WLY_LABELS = {
     "wly": "五粮液产品", "other_liquor": "其他酒产品",
     "nonliquor": "非酒类产品", "total": "合计",
 }
-_CN_ORDER = ["wly", "other_liquor", "nonliquor"]
+_WLY_ORDER = ["wly", "other_liquor", "nonliquor"]
+_MT_LABELS = {
+    "maotai": "茅台酒", "series_liquor": "其他系列酒",
+    "nonliquor": "非酒类产品", "total": "合计",
+}
+_MT_ORDER = ["maotai", "series_liquor", "nonliquor"]
 
 # 港股小米：分部口径 2024 年起变更（新增汽车分部）；旧年份无汽车则留空
 _XIAOMI_LABELS = {
@@ -57,19 +62,33 @@ def build_payload_cn(symbol: str) -> dict:
     from fundamental.services.segment_extract_cn import collect_all_cn
 
     code, _ = parse_symbol(symbol)
+    is_mt = code == "600519"
+    labels = _MT_LABELS if is_mt else _WLY_LABELS
+    order = _MT_ORDER if is_mt else _WLY_ORDER
+    detail_keys = ("maotai", "series_liquor") if is_mt else ("wly", "other_liquor")
+    main_label = "茅台酒" if is_mt else "五粮液产品"
     root = paths.project_root() / "data" / "archive" / "documents" / code
     parsed = collect_all_cn(root, _YEARS)
     years = parsed["years"]
     source_url = "https://www.cninfo.com.cn/new/disclosure/stock?stockCode=" + code
 
+    # 茅台两个细分产品毛利均由年报收入−成本算出，可算毛利占比（五粮液沿用留空口径）
+    liquor_gross_by_year: dict[int, float] = {}
+    if is_mt:
+        for year, data in years.items():
+            gs = [data["segments"][k]["gross_profit"] for k in detail_keys
+                  if k in data["segments"] and data["segments"][k].get("gross_profit") is not None]
+            if len(gs) == len(detail_keys):
+                liquor_gross_by_year[year] = sum(gs)
+
     series: dict[str, list[dict]] = {}
-    for seg in _CN_ORDER + ["total"]:
+    for seg in order + ["total"]:
         points: list[dict] = []
         for year in sorted(years):
             data = years[year]
             segs = data["segments"]
             total_rev = data.get("total_revenue")
-            if seg == "wly" or seg == "other_liquor":
+            if seg in detail_keys:
                 rec = segs.get(seg)
                 revenue = rec["revenue"] if rec else None
                 gross = rec["gross_profit"] if rec else None
@@ -95,7 +114,10 @@ def build_payload_cn(symbol: str) -> dict:
                 "period": str(year), "value": revenue, "unit": "元",
                 "gross_profit": gross, "gross_margin": margin,
                 "revenue_share": round(revenue / total_rev * 100, 1) if total_rev else None,
-                "gross_share": None,  # A 股分产品毛利不完整，占比不编造
+                "gross_share": (round(gross / liquor_gross_by_year[year] * 100, 1)
+                               if (seg in detail_keys and gross is not None
+                                   and year in liquor_gross_by_year and liquor_gross_by_year[year])
+                               else None),
             })
         if points:
             series[f"{seg}_revenue"] = points
@@ -103,12 +125,15 @@ def build_payload_cn(symbol: str) -> dict:
     return {
         "topic": _TOPIC, "symbol": symbol, "captured_at": _now(), "unit": "元",
         "caliber_note": (
-            "收入为年报「分产品」明细表披露原值；五粮液产品/其他酒产品毛利率取年报披露值。"
+            "收入为年报「分产品」明细表披露原值；" + main_label + "/"
+            + ("其他系列酒" if is_mt else "其他酒产品") + "毛利率取年报披露值。"
             "非酒类收入=营业总收入−酒类收入（代码反推），毛利率未单独披露，留空不编造。"
             "营业总收入一律取年报披露值（含英文年报 Operating revenue）；"
-            "2023 年为英文年报，五粮液产品/其他酒产品为境外披露口径，跨年比较以中文年报为准。"
+            + ("茅台 2021-2025 均为中文年报；酒类合计优先取年报分行业披露值，个别年份以两子项之和代码算出。"
+               if is_mt else
+               "2023 年为英文年报，五粮液产品/其他酒产品为境外披露口径，跨年比较以中文年报为准。")
         ),
-        "segment_labels": _CN_LABELS, "segment_order": _CN_ORDER,
+        "segment_labels": labels, "segment_order": order,
         "methods": [data["method"] for data in years.values()],
         "sources": [{"tier": "A", "name": f"{symbol} 历年年报分产品明细", "url": source_url,
                      "covers": f"{min(years)}-{max(years)}", "confidence": "high"}] if years else [],

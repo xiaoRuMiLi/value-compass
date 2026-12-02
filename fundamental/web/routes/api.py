@@ -18,8 +18,11 @@ from fundamental.services.balance_breakdown import build_balance_view
 from fundamental.services.cashflow_breakdown import build_cashflow_view
 from fundamental.services.financial_dashboard import build_financial_dashboard
 from fundamental.services.income_breakdown import build_income_view
+from fundamental.services.peer_comparison import build_peer_comparison
 from fundamental.services.research_dashboard import build_research_dashboard
 from fundamental.services.narrative import (
+    generate_peer_comparison,
+    generate_rough_valuation,
     generate_balance_breakdown_narrative,
     generate_cashflow_breakdown_narrative,
     generate_financial_forensics,
@@ -634,6 +637,38 @@ def get_calendar(symbol: str) -> list[dict[str, Any]]:
 @router.get("/compare")
 def get_compare(symbols: str) -> list[dict[str, Any]]:
     return compare_stocks([s.strip() for s in symbols.split(",") if s.strip()])
+
+
+@router.get("/compare/peer-detail")
+def get_peer_detail(symbols: str, method: str = "relative") -> dict[str, Any]:
+    """同业对比数据：多标的按报告期对齐的历史序列、估值与溢价。"""
+    return build_peer_comparison(
+        [s.strip() for s in symbols.split(",") if s.strip()], primary_method=method
+    )
+
+
+@router.get("/compare/verdict")
+def get_compare_verdict(
+    symbols: str, method: str = "relative", refresh: bool = False
+) -> dict[str, Any]:
+    """同业对比结论：LLM 只解释由代码算好的数字，结果本地缓存。"""
+    return generate_peer_comparison(
+        [s.strip() for s in symbols.split(",") if s.strip()],
+        primary_method=method,
+        refresh=refresh,
+    )
+
+
+@router.get("/compare/rough-valuation")
+def get_rough_valuation(
+    symbols: str,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """段永平式毛估估：代码算净现金/回本年数，LLM 写成白话。"""
+    return generate_rough_valuation(
+        [s.strip() for s in symbols.split(",") if s.strip()],
+        refresh=refresh,
+    )
 
 
 @router.get("/screener")

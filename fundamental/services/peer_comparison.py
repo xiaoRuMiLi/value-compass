@@ -1,0 +1,255 @@
+"""同业对比取数编排：DB → analysis 纯计算 → 前端可直接消费的 payload。
+
+遵守 Ports & Adapters：本层只负责取数与编排，不产生投资结论，不调用 LLM。
+所有对比指标交给 analysis.peer_comparison 计算；估值沿用 analyze_stock 的现成结果，
+避免同一套估值在两处算出不同数字。
+
+数据口径：
+- 营收/净利/ROE：financials 表 FY 报告期。
+- OCF：statement_items.NETCASH_OPERATE 的 FY 值（元）。
+- FCF：extracted_financial_items.FCF_DISCLOSED 的 FY 值（元），推导口径带 status。
+- PE/PB/股价：kline + valuations 日频序列，抽样后交前端。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fundamental.analysis import peer_comparison
+from fundamental.services.analyze import analyze_stock
+from fundamental.services.risk_free import resolve_risk_free  # noqa: F401  保留导入一致性
+from fundamental.storage import db, repository
+from fundamental.utils.symbols import parse_symbol
+
+_METRICS = ["revenue", "net_profit", "roe", "ocf", "fcf"]
+_MAX_SERIES_POINTS = 240
+
+
+def _symbol_to_id(conn: Any, symbol: str) -> int | None:
+    try:
+        code, market = parse_symbol(symbol)
+    except ValueError:
+        return None
+    return repository.get_stock_id(conn, code, market)
+
+
+def _fetch_fy_metrics(conn: Any, stock_id: int) -> dict[str, dict[str, float | None]]:
+    """取年度营收/净利/ROE，按年份（YYYY）索引。"""
+
+    rows = repository.fetch_all(
+        conn,
+        "SELECT report_date, revenue, net_profit, roe FROM financials "
+        "WHERE stock_id = ? AND report_type = 'FY' ORDER BY report_date ASC",
+        (stock_id,),
+    )
+    result: dict[str, dict[str, float | None]] = {m: {} for m in ("revenue", "net_profit", "roe")}
+    for row in rows:
+        year = str(row["report_date"])[:4]
+        result["revenue"][year] = row["revenue"]
+        result["net_profit"][year] = row["net_profit"]
+        result["roe"][year] = row["roe"]
+    return result
+
+
+def _fetch_ocf(conn: Any, stock_id: int) -> dict[str, float | None]:
+    rows = repository.fetch_all(
+        conn,
+        "SELECT report_date, item_value FROM statement_items "
+        "WHERE stock_id = ? AND report_type = 'FY' AND item_code = 'NETCASH_OPERATE' "
+        "ORDER BY report_date ASC",
+        (stock_id,),
+    )
+    return {str(row["report_date"])[:4]: row["item_value"] for row in rows}
+
+
+def _fetch_fcf(conn: Any, stock_id: int) -> tuple[dict[str, float | None], dict[str, str]]:
+    rows = repository.fetch_all(
+        conn,
+        "SELECT report_date, value_cny, status FROM extracted_financial_items "
+        "WHERE stock_id = ? AND field_code = 'FCF_DISCLOSED' AND report_type = 'FY' "
+        "ORDER BY report_date ASC",
+        (stock_id,),
+    )
+    values: dict[str, float | None] = {}
+    statuses: dict[str, str] = {}
+    for row in rows:
+        year = str(row["report_date"])[:4]
+        values[year] = row["value_cny"]
+        if row["status"]:
+            statuses[year] = str(row["status"])
+    return values, statuses
+
+
+def _fetch_price_series(conn: Any, stock_id: int) -> tuple[list[str], list[float | None]]:
+    rows = repository.fetch_all(
+        conn,
+        "SELECT trade_date, close FROM kline WHERE stock_id = ? ORDER BY trade_date ASC",
+        (stock_id,),
+    )
+    dates = [str(row["trade_date"])[:10] for row in rows]
+    closes = [row["close"] for row in rows]
+    return dates, closes
+
+
+def _fetch_valuation_series(conn: Any, stock_id: int) -> tuple[list[str], list[float | None], list[float | None]]:
+    rows = repository.fetch_all(
+        conn,
+        "SELECT trade_date, pe_ttm, pb_mrq FROM valuations WHERE stock_id = ? ORDER BY trade_date ASC",
+        (stock_id,),
+    )
+    return (
+        [str(row["trade_date"])[:10] for row in rows],
+        [row["pe_ttm"] for row in rows],
+        [row["pb_mrq"] for row in rows],
+    )
+
+
+def _snapshot_price(conn: Any, stock_id: int) -> float | None:
+    row = repository.fetch_one(
+        conn,
+        "SELECT price FROM snapshots WHERE stock_id = ? AND price IS NOT NULL "
+        "ORDER BY fetched_at DESC LIMIT 1",
+        (stock_id,),
+    )
+    return row["price"] if row else None
+
+
+def build_peer_comparison(symbols: list[str], primary_method: str = "relative") -> dict[str, Any]:
+    """构建多标的同业对比 payload；未知标的跳过并在 notes 说明。"""
+
+    unique = list(dict.fromkeys(s.strip() for s in symbols if s and s.strip()))
+    if not unique:
+        return {"available": False, "symbols": [], "notes": ["未选择任何标的。"], "error": "empty_symbols"}
+
+    conn = db.init_db()
+    notes: list[str] = []
+    try:
+        meta: dict[str, dict[str, Any]] = {}
+        metric_by_symbol: dict[str, dict[str, dict[str, float | None]]] = {}
+        fcf_status: dict[str, dict[str, str]] = {}
+        premium: dict[str, dict[str, Any]] = {}
+        prices: dict[str, dict[str, list[Any]]] = {}
+        pe_series: dict[str, dict[str, list[Any]]] = {}
+        pb_series: dict[str, dict[str, list[Any]]] = {}
+
+        for symbol in unique:
+            stock_id = _symbol_to_id(conn, symbol)
+            if stock_id is None:
+                notes.append(f"{symbol}：库内无此标的，已跳过。")
+                continue
+
+            stock = repository.fetch_one(
+                conn, "SELECT name, industry FROM stocks WHERE id = ?", (stock_id,)
+            )
+            meta[symbol] = {
+                "name": (stock["name"] if stock else symbol).replace(" ", ""),
+                "industry": stock["industry"] if stock else None,
+            }
+
+            metrics = _fetch_fy_metrics(conn, stock_id)
+            metrics["ocf"] = _fetch_ocf(conn, stock_id)
+            fcf_values, fcf_status[symbol] = _fetch_fcf(conn, stock_id)
+            metrics["fcf"] = fcf_values
+            metric_by_symbol[symbol] = metrics
+
+            # 估值与快照：复用 analyze_stock，保证与财务页/报告页口径一致。
+            try:
+                analysis = analyze_stock(symbol)
+                valuations = []
+                for item in analysis.get("valuation") or []:
+                    valuations.append(
+                        {
+                            "method": getattr(item, "method", None),
+                            "fair_value_low": getattr(item, "fair_value_low", None),
+                            "fair_value_high": getattr(item, "fair_value_high", None),
+                            "margin_of_safety": getattr(item, "margin_of_safety", None),
+                        }
+                    )
+                price = _snapshot_price(conn, stock_id)
+                if price is None and analysis.get("snapshot"):
+                    price = getattr(analysis["snapshot"], "price", None)
+                premium[symbol] = peer_comparison.compute_premium(price, valuations, primary_method)
+                score = analysis.get("score")
+                moat = analysis.get("moat")
+                cycle = analysis.get("cycle")
+                meta[symbol].update(
+                    {
+                        "score": getattr(score, "total", None) if score else None,
+                        "rating": getattr(score, "rating", None) if score else None,
+                        "moat": getattr(moat, "rating", None) if moat else None,
+                        "moat_evidence": list(getattr(moat, "evidence", []) or []) if moat else [],
+                        "cycle": getattr(cycle, "position", None) if cycle else None,
+                    }
+                )
+            except Exception as exc:  # 单标的估值失败不应让整页不可用
+                notes.append(f"{symbol}：估值数据获取失败（{type(exc).__name__}），溢价留空。")
+                premium[symbol] = peer_comparison.compute_premium(None, [], primary_method)
+
+            dates, closes = _fetch_price_series(conn, stock_id)
+            sampled = peer_comparison.sample_series(dates, closes, _MAX_SERIES_POINTS)
+            prices[symbol] = {
+                "dates": sampled["dates"],
+                "values": sampled["values"],
+                "normalized": peer_comparison.normalize_price(sampled["values"]),
+            }
+
+            val_dates, pe_values, pb_values = _fetch_valuation_series(conn, stock_id)
+            sampled_pe = peer_comparison.sample_series(val_dates, pe_values, _MAX_SERIES_POINTS)
+            sampled_pb = peer_comparison.sample_series(val_dates, pb_values, _MAX_SERIES_POINTS)
+            pe_series[symbol] = sampled_pe
+            pb_series[symbol] = sampled_pb
+        known_names = {
+            f"{row['code']}.{row['market']}": str(row["name"] or "").replace(" ", "")
+            for row in repository.fetch_all(conn, "SELECT code, market, name FROM stocks")
+        }
+    finally:
+        conn.close()
+
+    active = [s for s in unique if s in metric_by_symbol]
+    if not active:
+        return {"available": False, "symbols": [], "notes": notes, "error": "no_valid_symbols"}
+
+    panel = peer_comparison.build_metric_panel(
+        {s: metric_by_symbol[s] for s in active}, _METRICS
+    )
+    years = panel["years"]
+
+    summary: dict[str, dict[str, dict[str, float | None]]] = {}
+    for metric in _METRICS:
+        summary[metric] = {
+            symbol: peer_comparison.summarize(panel["metrics"][metric]["values"][symbol])
+            for symbol in active
+        }
+
+    share_years = sorted(
+        {str(y) for s in active for y in (fcf_status.get(s) or {})},
+        key=lambda item: int(item) if item.isdigit() else 9999,
+    )
+    notes.append(
+        "营收/净利/ROE 取年报披露值；OCF 取现金流量表经营活动净额；"
+        "FCF 取库内推导记录（OCF−CapEx），status=derived 表示代码推导而非公司直接披露。"
+    )
+    notes.append("增速由代码按 (本期/上期−1) 计算，上期缺失或为负时留空，不以 0 补位。")
+    notes.append(
+        "买入溢价 = 现价 / 内在价值中枢 − 1，中枢默认取相对估值（历史 PE 分位）区间中点；"
+        "为正表示买贵了，为负表示有安全边际；溢价率不构成买卖建议。"
+    )
+    if not share_years:
+        notes.append("所选标的暂无 FCF 历史记录，自由现金流图留空。")
+
+    return {
+        "available": True,
+        "symbols": active,
+        "known_names": known_names,
+        "meta": meta,
+        "years": years,
+        "metrics": panel["metrics"],
+        "summary": summary,
+        "premium": premium,
+        "prices": prices,
+        "pe_history": pe_series,
+        "pb_history": pb_series,
+        "fcf_status": fcf_status,
+        "primary_method": primary_method,
+        "notes": notes,
+    }

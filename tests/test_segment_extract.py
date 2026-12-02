@@ -155,6 +155,33 @@ class CnProductLineTest(unittest.TestCase):
         # 营业总收入取 Operating revenue (RMB)，不是分行业酒类口径
         self.assertAlmostEqual(_total_revenue(text) / 1e8, 832.72, places=1)
 
+    def test_maotai_vertical_and_inline_product_lines(self) -> None:
+        """茅台 2021-2024 竖排 + 2025 一行多列，两子项须与酒类合计勾稽。"""
+        from fundamental.services.segment_extract_cn import collect_all_cn
+
+        root = paths.project_root() / "data/archive/documents/600519"
+        if not root.exists():
+            self.skipTest("茅台年报归档不存在")
+        years = collect_all_cn(root, [2021, 2022, 2023, 2024, 2025])["years"]
+        self.assertEqual(set(years), {2021, 2022, 2023, 2024, 2025})
+        for year, data in years.items():
+            segs = data["segments"]
+            self.assertIn("maotai", segs, f"{year} 缺茅台酒")
+            self.assertIn("series_liquor", segs, f"{year} 缺系列酒")
+            self.assertIn("liquor", segs, f"{year} 缺酒类合计")
+            # 两子项之和 = 酒类合计（年报分行业披露值或代码算，精确勾稽）
+            self.assertAlmostEqual(
+                segs["maotai"]["revenue"] + segs["series_liquor"]["revenue"],
+                segs["liquor"]["revenue"], delta=1e4,
+                msg=f"{year} 分产品收入与酒类合计不勾稽",
+            )
+            self.assertIsNotNone(data["total_revenue"], f"{year} 营业总收入缺失")
+        # 关键披露值（亿元）：2025 茅台酒 1465.00 / 系列酒 222.75 / 营业总收入 1720.54
+        self.assertAlmostEqual(years[2025]["segments"]["maotai"]["revenue"] / 1e8, 1465.00, places=1)
+        self.assertAlmostEqual(years[2025]["segments"]["series_liquor"]["revenue"] / 1e8, 222.75, places=1)
+        self.assertAlmostEqual(years[2025]["total_revenue"] / 1e8, 1720.54, places=1)
+        self.assertAlmostEqual(years[2025]["segments"]["maotai"]["gross_margin"], 93.53, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()

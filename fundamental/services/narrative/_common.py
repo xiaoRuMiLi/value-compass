@@ -10,7 +10,8 @@ from typing import Any
 from fundamental.config import load_settings
 from fundamental.utils import paths
 
-_NARRATIVE_VERSION = 10
+# 解读类提示词接入共享的独立判断准则，旧缓存里的"数字复述"文案全部失效。
+_NARRATIVE_VERSION = 11
 
 # 大师档案/输入结构升级时递增，只让大师解读缓存失效，不影响其他叙述缓存。
 _MASTERS_PROMPT_VERSION = 6
@@ -36,6 +37,25 @@ def _fmt_ratio(value: Any) -> str:
 
 def _fmt_price(value: Any) -> str:
     return "数据缺失" if value is None else f"{value:.2f} 元"
+
+
+def forbidden_refs(known_names: dict[str, Any], active: list[str]) -> list[str]:
+    """未被选中的公司与代码（含常见简称），用于校验叙述没有串场。"""
+
+    refs: set[str] = set()
+    for symbol, raw in (known_names or {}).items():
+        if symbol in active or not raw:
+            continue
+        name = str(raw).replace(" ", "")
+        refs.add(name)
+        refs.add(str(symbol))
+        for suffix in ("控股", "集团-W", "集团", "股份"):
+            if name.endswith(suffix) and len(name) - len(suffix) >= 2:
+                refs.add(name[:-len(suffix)])
+        for prefix in ("贵州", "中国", "上海", "北京"):
+            if name.startswith(prefix) and len(name) - len(prefix) >= 2:
+                refs.add(name[len(prefix):])
+    return sorted(ref for ref in refs if len(ref) >= 2)
 
 
 def _build_prompt(facts: dict[str, Any]) -> str:

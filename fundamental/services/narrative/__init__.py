@@ -17,6 +17,8 @@ from ._forensics import generate_financial_forensics
 from ._masters import generate_masters_narrative
 from ._metric_explanation import generate_metric_explanation, list_cached_explanations
 from ._overview import generate_overview_narrative
+from ._peer_comparison import generate_peer_comparison
+from ._rough_valuation import generate_rough_valuation
 from ._score import generate_score_narrative
 from ._valuation import generate_valuation_narrative
 from ._valuation_params import generate_valuation_params
@@ -31,6 +33,8 @@ __all__ = [
     "generate_metric_explanation",
     "list_cached_explanations",
     "generate_overview_narrative",
+    "generate_peer_comparison",
+    "generate_rough_valuation",
     "generate_score_narrative",
     "generate_valuation_narrative",
     "generate_valuation_params",
