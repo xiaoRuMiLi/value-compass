@@ -18,7 +18,7 @@ from ._common import _build_prompt, _max_tokens, _now, _read_cache, _write_cache
 
 
 def _fingerprint(symbols: list[str]) -> str:
-    payload = json.dumps({"schema": 8, "symbols": sorted(symbols)}, ensure_ascii=False, sort_keys=True)
+    payload = json.dumps({"schema": 12, "symbols": sorted(symbols)}, ensure_ascii=False, sort_keys=True)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
 
 
@@ -93,11 +93,35 @@ def _build_facts(payload: dict[str, Any]) -> dict[str, Any]:
         fcf = item.get("free_cash_flow") or {}
         owner = item.get("owner_earnings") or {}
         quality = item.get("asset_quality") or {}
+        quote = item.get("quote") or {}
+        quote_currency = quote.get("quote_currency") or "CNY"
+        currency_label = "港元" if quote_currency == "HKD" else "人民币"
+        market_cap_original = _yi(quote.get("market_cap_original"))
+        if quote_currency == "HKD":
+            market_cap_original = market_cap_original.replace("亿元", "亿港元")
+        fx_rate = quote.get("fx_rate")
         company = {
             "name": item.get("name"),
             "industry": item.get("industry"),
             "balance_date": item.get("balance_date"),
             "profit_year": item.get("profit_year"),
+            "quote_timing": {
+                "as_of": quote.get("quote_as_of") or "时间未知",
+                "source": quote.get("quote_source") or "数据缺失",
+                "is_stale": bool(quote.get("quote_is_stale")),
+                "price": (
+                    f"{float(quote['price']):.2f} {currency_label}"
+                    if quote.get("price") is not None else "数据缺失"
+                ),
+                "market_cap_original": f"{market_cap_original}{currency_label}",
+                "fx_rate": (
+                    f"1 港元 = {float(fx_rate):.5f} 人民币" if quote_currency == "HKD" and fx_rate else "无需换算"
+                ),
+                "fx_date": quote.get("fx_date") or "日期未知",
+                "fx_source": quote.get("fx_source") or "来源未知",
+                "fx_is_fallback": bool(quote.get("fx_is_fallback")),
+                "market_cap_cny": _yi(item.get("market_cap")),
+            },
             "market_cap": _yi(item.get("market_cap")),
             "cash": _yi(item.get("cash")),
             "operating_cash": {
@@ -108,9 +132,13 @@ def _build_facts(payload: dict[str, Any]) -> dict[str, Any]:
                 "operating_cash_need": _yi(operating.get("operating_cash_need")),
                 "excess_cash": _yi(operating.get("excess_cash")),
             },
+            "interest_bearing_debt": _yi(item.get("interest_bearing_debt")),
             "total_liabilities": _yi(item.get("total_liabilities")),
+            "pricing_basis": item.get("pricing_basis") or "数据缺失",
             "enterprise_price": _yi(item.get("enterprise_price")),
             "core_business_price": _yi(item.get("core_business_price")),
+            "enterprise_price_stress": _yi(item.get("enterprise_price_stress")),
+            "core_business_price_stress": _yi(item.get("core_business_price_stress")),
             "assets": {
                 "total_assets": _yi(assets.get("total_assets")),
                 "current_assets": _yi(assets.get("current_assets")),
@@ -133,7 +161,12 @@ def _build_facts(payload: dict[str, Any]) -> dict[str, Any]:
                     "数据缺失" if fcf.get("capex_trend") is None
                     else f"{float(fcf['capex_trend']):.2f} 倍"
                 ),
-                "capex_expansion": bool(fcf.get("capex_expansion")),
+                "capex_status": fcf.get("capex_status") or "数据缺失，无法判定是否加大",
+                "capex_expansion": (
+                    "数据不足，无法判定是否加大" if fcf.get("capex_expansion") is None
+                    else ("已识别近 3 年资本开支加大" if fcf.get("capex_expansion") else "有可比数据但未加大")
+                ),
+                "latest_capex_source": fcf.get("latest_capex_source") or "数据缺失",
             },
             "profit_cycle": {
                 "cycle_position": cycle.get("cycle_position") or "数据缺失",
@@ -154,6 +187,22 @@ def _build_facts(payload: dict[str, Any]) -> dict[str, Any]:
                 "peak_owner_earnings": _yi(owner.get("peak_owner_earnings")),
                 "peak_year": owner.get("peak_year"),
                 "growth": _pct(owner.get("owner_growth")),
+                "interest_expense": _yi(owner.get("latest_interest_expense")),
+                "effective_tax_rate": _pct(owner.get("latest_tax_rate")),
+                "after_tax_interest_addback": _yi(owner.get("latest_after_tax_interest")),
+                "unlevered_owner_earnings": _yi(owner.get("latest_unlevered_owner_earnings")),
+                "median_5y_unlevered_owner_earnings": _yi(owner.get("median_5y_unlevered_owner_earnings")),
+                "peak_unlevered_owner_earnings": _yi(owner.get("peak_unlevered_owner_earnings")),
+                "tax_rate_missing_years": owner.get("tax_rate_missing_years"),
+                "investment_income": _yi(owner.get("latest_investment_income")),
+                "after_tax_investment_income": _yi(owner.get("latest_after_tax_investment_income")),
+                "owner_earnings_ex_investments": _yi(owner.get("latest_owner_earnings_ex_investments")),
+                "median_5y_owner_earnings_ex_investments": _yi(
+                    owner.get("median_5y_owner_earnings_ex_investments")
+                ),
+                "peak_owner_earnings_ex_investments": _yi(
+                    owner.get("peak_owner_earnings_ex_investments")
+                ),
             },
             "asset_quality": {
                 "fixed_assets": _yi(quality.get("fixed_assets")),
@@ -176,6 +225,16 @@ def _build_facts(payload: dict[str, Any]) -> dict[str, Any]:
                     "years": _years(scenario.get("years")),
                 }
                 for scenario in (item.get("payback_scenarios") or [])
+            ],
+            "payback_scenarios_stress": [
+                {
+                    "label": scenario.get("label"),
+                    "basis": scenario.get("basis"),
+                    "cash_flow": _yi(scenario.get("cash_flow")),
+                    "growth": _pct(scenario.get("growth")),
+                    "years": _years(scenario.get("years")),
+                }
+                for scenario in (item.get("payback_scenarios_stress") or [])
             ],
             "payback_scenarios_fcf": [
                 {
@@ -224,7 +283,7 @@ def _parse_result(data: Any, facts: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _scenario_sentence(scenario: dict[str, Any]) -> str:
+def _scenario_sentence(scenario: dict[str, Any], flow_name: str = "现金流") -> str:
     label = scenario.get("label") or "该口径"
     basis = scenario.get("basis") or ""
     cash_flow = scenario.get("cash_flow") or "数据缺失"
@@ -232,10 +291,10 @@ def _scenario_sentence(scenario: dict[str, Any]) -> str:
     years = scenario.get("years") or "数据缺失"
     if years == "数据缺失":
         return (
-            f"{label}（{basis}）：FCF {cash_flow}、增速 {growth}，"
+            f"{label}（{basis}）：{flow_name} {cash_flow}、增速 {growth}，"
             "按该现金流无法在有限年内覆盖核心生意价格。"
         )
-    return f"{label}（{basis}）：FCF {cash_flow}、增速 {growth}，约 {years} 可覆盖核心生意价格。"
+    return f"{label}（{basis}）：{flow_name} {cash_flow}、增速 {growth}，约 {years} 可覆盖核心生意价格。"
 
 
 def _fallback(facts: dict[str, Any]) -> dict[str, Any]:
@@ -250,16 +309,31 @@ def _fallback(facts: dict[str, Any]) -> dict[str, Any]:
         owner = company.get("owner_earnings") or {}
         quality = company.get("asset_quality") or {}
         cycle = company.get("profit_cycle") or {}
+        timing = company.get("quote_timing") or {}
+        fx_note = (
+            f"{timing.get('fx_rate', '数据缺失')}（{timing.get('fx_source', '来源未知')}，"
+            f"汇率日期 {timing.get('fx_date', '日期未知')}），换算后人民币市值 {timing.get('market_cap_cny', '数据缺失')}"
+            if timing.get("fx_rate") not in (None, "无需换算")
+            else "行情与财报同为人民币，无需换算"
+        )
         pieces = [
-            f"{name}当前市值 {company['market_cap']}；账上现金 {company['cash']}，"
+            f"口径时点：财报数据截止 {company.get('balance_date') or '数据缺失'}"
+            f"（最近年度利润 {company.get('profit_year') or '数据缺失'}）；"
+            f"股价与市值截止 {timing.get('as_of', '时间未知')}（{timing.get('source', '数据缺失')}），"
+            f"股价 {timing.get('price', '数据缺失')}，原币市值 {timing.get('market_cap_original', '数据缺失')}，{fx_note}。"
+            + ("该行情为库内旧快照，不代表当前价格。" if timing.get("is_stale") else ""),
+            f"{name}当前人民币市值 {company['market_cap']}；账上现金 {company['cash']}，"
             f"其中经营必需现金 {operating.get('operating_cash_need', '数据缺失')}"
             f"（留存比例 {operating.get('ratio', '数据缺失')}，"
             f"来源：{operating.get('ratio_source', '数据缺失')}），"
             f"超额现金 {operating.get('excess_cash', '数据缺失')}。",
-            f"买下公司要承接总负债 {company['total_liabilities']}，"
-            f"除开超额现金、加回总负债，企业价格 {company['enterprise_price']}；"
-            f"再扣非经营性投资资产 {assets.get('non_operating_assets', '数据缺失')}后，"
-            f"核心生意价格 {company['core_business_price']}。",
+            f"买下公司需承担有息负债 {company['interest_bearing_debt']}"
+            f"（总负债 {company['total_liabilities']}，其中应付/预收等无息经营负债不进主口径买价）；"
+            f"主口径企业价值 = 市值 + 有息负债 − 超额现金 = {company['enterprise_price']}；"
+            f"再全额扣除非经营性投资资产（公允价值投资、权益法/联营合营、短期投资、投资物业）"
+            f" {assets.get('non_operating_assets', '数据缺失')}后，"
+            f"核心生意价格 {company['core_business_price']}；"
+            f"总负债压力测试口径核心价 {company['core_business_price_stress']}，仅作保守校验。",
             f"经营资产留在生意里：固定资产 {quality.get('fixed_assets', '数据缺失')}"
             f"（占总资产 {quality.get('fixed_asset_pct', '数据缺失')}）、"
             f"存货 {quality.get('inventory', '数据缺失')}（占 {quality.get('inventory_pct', '数据缺失')}）、"
@@ -272,6 +346,13 @@ def _fallback(facts: dict[str, Any]) -> dict[str, Any]:
             f" + 折旧摊销 {owner.get('depreciation_amortization', '数据缺失')}"
             f" − 维持性资本开支 {owner.get('maintenance_capex', '数据缺失')}"
             f" + 营运资本变动 {owner.get('latest_working_capital_change', '数据缺失')}；"
+            f"利息费用 {owner.get('interest_expense', '数据缺失')}、"
+            f"所得税率 {owner.get('effective_tax_rate', '数据缺失')}，"
+            f"税后利息加回 {owner.get('after_tax_interest_addback', '数据缺失')}，"
+            f"与买价匹配的未扣息所有者收益 {owner.get('unlevered_owner_earnings', '数据缺失')}；"
+            f"投资收益 {owner.get('investment_income', '数据缺失')}、"
+            f"税后投资收益 {owner.get('after_tax_investment_income', '数据缺失')} 已从现金流剔除，"
+            f"剔除投资后所有者收益 {owner.get('owner_earnings_ex_investments', '数据缺失')}；"
             f"近 5 年中位数 {owner.get('median_5y_owner_earnings', '数据缺失')}、"
             f"近 10 年增速 {owner.get('growth', '数据缺失')}、"
             f"峰值 {owner.get('peak_owner_earnings', '数据缺失')}（{owner.get('peak_year', '-')} 年）。",
@@ -280,16 +361,30 @@ def _fallback(facts: dict[str, Any]) -> dict[str, Any]:
             f"净利润周期位置 {cycle.get('cycle_position', '数据缺失')}，"
             f"近 10 年峰值 {cycle.get('peak_profit', '数据缺失')}（{cycle.get('peak_year', '-')} 年）。",
         ]
-        if fcf.get("capex_expansion"):
+        capex_state = fcf.get("capex_expansion")
+        if capex_state == "已识别近 3 年资本开支加大":
             pieces.append(
                 f"近 3 年资本开支为上期的 {fcf.get('capex_trend', '数据缺失')}，"
                 "已按投资放量假设纳入峰值 FCF 口径。"
+            )
+        elif capex_state in (None, "数据不足，无法判定是否加大", "数据缺失"):
+            pieces.append(
+                "资本开支缺少近 3 年与前 3 年的可比年度数据，无法判定是否加大；"
+                "不得据此写成「资本开支未加大」。"
+                + (f"最近年度资本开支 {fcf.get('latest_capex', '数据缺失')}"
+                   f"（来源：{fcf.get('latest_capex_source', '数据缺失')}）仅供 FCF 对照。" if fcf.get("latest_capex") else "")
             )
         if company.get("caveat"):
             pieces.append(company["caveat"])
         else:
             for scenario in company.get("payback_scenarios") or []:
-                pieces.append(_scenario_sentence(scenario))
+                pieces.append(_scenario_sentence(scenario, "剔除投资后所有者收益"))
+            stress = [
+                f"{s.get('label')} {s.get('years') or '不成立'}"
+                for s in (company.get("payback_scenarios_stress") or [])
+            ]
+            if stress:
+                pieces.append("总负债压力测试口径：" + " · ".join(stress) + "。")
             pieces.append(
                 "以上回本年数均不折现，仅为毛估估口径，不等于真实投资回收期。"
             )

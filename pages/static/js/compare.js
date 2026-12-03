@@ -5,7 +5,7 @@
   const PALETTE = ["#185FA5", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD"];
   const DEFAULT_ACTIVE = ["600519.SH", "000858.SZ"];
   // 本机缓存：同一标的组合 + 估值口径的结果直接复用，关掉页面也不会重复调用模型。
-  const CACHE_PREFIX = "vc.compare.v2.";
+  const CACHE_PREFIX = "vc.compare.v7.";
   const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
   const state = {
     all: [],
@@ -572,28 +572,53 @@
         const years = sc.years == null ? "不成立" : sc.years + " 年";
         return esc(sc.label || "") + " " + years;
       }).join(" · ") || "-";
+      const stress = (x.payback_scenarios_stress || []).map((sc) => {
+        const years = sc.years == null ? "不成立" : sc.years + " 年";
+        return esc(sc.label || "") + " " + years;
+      }).join(" · ") || "-";
       return "<tr><td>" + esc(nameOf(s)) + "</td>"
         + "<td>" + fmt(yi(o.operating_cash_need)) + " / " + fmt(yi(o.excess_cash)) + "</td>"
-        + "<td>" + fmt(yi(x.total_liabilities)) + "</td>"
-        + "<td>" + fmt(yi(x.core_business_price)) + "</td>"
+        + "<td>" + fmt(yi(x.interest_bearing_debt)) + " <span class=\"muted\">/ " + fmt(yi(x.total_liabilities)) + "</span></td>"
+        + "<td>" + fmt(yi(x.core_business_price)) + " <span class=\"muted\">/ " + fmt(yi(x.core_business_price_stress)) + "</span></td>"
         + "<td>" + fmt(yi(q.fixed_assets)) + " / " + fmt(yi(q.inventory)) + "</td>"
-        + "<td>" + fmt(yi(owner.latest_owner_earnings)) + " <span class=\"muted\">/ " + fmt(yi(f.latest_fcf)) + "</span></td>"
+        + "<td>" + fmt(yi(owner.latest_owner_earnings_ex_investments)) + " <span class=\"muted\">/ " + fmt(yi(f.latest_fcf)) + "</span></td>"
         + "<td>" + (q.roe == null ? "-" : Number(q.roe).toFixed(1) + "%")
         + " / " + (q.gross_margin == null ? "-" : Number(q.gross_margin).toFixed(1) + "%") + "</td>"
         + "<td>" + esc(c.cycle_position || "-") + "</td>"
-        + "<td>" + scenarios + "</td></tr>";
+        + "<td>" + scenarios + "<span class=\"muted\"> · 压力 " + stress + "</span></td></tr>";
     }).join("");
-    el.innerHTML = '<table class="cmp-rough-table"><thead><tr>'
-      + "<th>标的</th><th>经营必需 / 超额现金（亿）</th><th>总负债（亿）</th>"
-      + "<th>核心生意价格（亿）</th><th>固定资产 / 存货（亿）</th>"
-      + "<th>所有者收益 / FCF（亿）</th><th>ROE / 毛利率</th>"
-      + "<th>周期位置</th><th>三口径回本</th>"
+    const timings = state.active.map((s) => {
+      const x = items[s] || {};
+      const q = x.quote || {};
+      if (!q.quote_as_of) return "";
+      const isHK = q.quote_currency === "HKD";
+      const unit = isHK ? "港元" : "人民币";
+      const fx = isHK && q.fx_rate
+        ? "，原币市值 " + fmt(yi(q.market_cap_original)) + " 亿港元 × " + Number(q.fx_rate).toFixed(5)
+          + " = 人民币 " + fmt(yi(x.market_cap)) + " 亿元（" + esc(q.fx_source || "") + " " + esc(q.fx_date || "") + "）"
+        : "";
+      return esc(nameOf(s)) + "：财报截止 " + esc(x.balance_date || "-")
+        + "，股价 " + fmt(q.price) + " " + unit
+        + "，行情截止 " + esc(q.quote_as_of) + "（" + esc(q.quote_source || "") + "）"
+        + fx + (q.quote_is_stale ? " · 旧快照，非当前价格" : "");
+    }).filter(Boolean).join("；");
+    el.innerHTML = (timings ? '<p class="cmp-formula">时点口径：' + timings + "。结论以新一期财报为准，股价/市值以当前行情为准。</p>" : "")
+      + '<table class="cmp-rough-table"><thead><tr>'
+      + "<th>标的</th><th>经营必需 / 超额现金（亿）</th><th>有息 / 总负债（亿）</th>"
+      + "<th>核心价 主 / 压力（亿）</th><th>固定资产 / 存货（亿）</th>"
+      + "<th>剔除投资后收益 / FCF（亿）</th><th>ROE / 毛利率</th>"
+      + "<th>周期位置</th><th>三口径回本 主 / 压力</th>"
       + "</tr></thead><tbody>" + rows + "</tbody></table>"
-      + '<p class="cmp-formula">经营必需现金按历史最低现金收入比假设，只有超额现金从买价扣除；'
-      + "核心生意价格 = 市值 − 超额现金 + 总负债 − 非经营投资资产。固定资产与存货是经营必需资产、留在生意里不扣，"
-      + "其占比与 ROE/毛利率决定回本假设是否成立。回本主口径用所有者收益（净利润 + 折旧摊销 − 维持性资本开支 + 营运资本变动），"
-      + "FCF 作对照；当前口径用最近年度值，常态口径用近 5 年中位数 + 近 10 年增速，"
-      + "资本开支加大时另给投资放量口径。均不折现，不等于真实投资回收期。</p>";
+      + '<p class="cmp-formula">主口径（国际 EV 思路）：企业价值 = 市值 + 有息负债 − 超额现金，'
+      + "核心价 = 企业价值 − 非经营投资资产（公允价值投资/权益法联营合营/短期投资/投资物业全额扣除）；"
+      + "分母用剔除投资后所有者收益（未扣息所有者收益 − 税后投资收益），与全额扣投资资产配对。"
+      + "应付/预收等无息经营负债已进入营运资本，再加进买价会重复计算；"
+      + "「市值 − 超额现金 + 总负债 − 非经营资产」只作清算/压力测试，表中列在主口径之后。"
+      + "固定资产与存货是经营必需资产、留在生意里不扣，其占比与 ROE/毛利率决定回本假设是否成立。"
+      + "当前口径用最近年度值，常态口径用近 5 年中位数 + 近 10 年增速；"
+      + "只有近 3 年与前 3 年可比资本开支都齐备时才判定是否加大，数据不足标「无法判定」，不等于未加大；"
+      + "港股资本开支仅有 TTM 四季汇总时只用于 FCF 对照，不用于估计维持性开支。"
+      + "均不折现，不等于真实投资回收期。</p>";
   }
 
   async function refreshRough() {

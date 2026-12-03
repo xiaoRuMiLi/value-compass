@@ -5,13 +5,16 @@
     买下公司要承接多少负债？除开多余现金、算上负债，实际为生意付了多少钱？
     公司每年能拿出多少自由现金流？按当前/常态/投资放量口径各几年赚回？
 
-口径（v2）：
-- 经营必需现金率 = 近 10 年最低的「货币资金 / 营业收入」（剔除异常值，下限 3%）
-- 经营必需现金 = 该比率 × 最近年度营收；超额现金 = max(0, 货币资金 − 经营必需现金)
-- 企业价格 = 市值 − 超额现金 + 总负债（买下股权、拿回多余现金、承接全部负债）
-- 核心生意价格 = 企业价格 − 非经营性投资资产（权益投资 + 金融资产 + 投资性房地产）
-- 自由现金流 FCF = 经营活动现金流净额 − 资本开支；回本按 FCF 累计覆盖核心生意价格
-- 近 3 年资本开支 ≥ 前 3 年 1.2 倍视为扩张期，额外给「投资放量口径」（FCF 回到历史峰值）
+口径（v3，主口径对齐国际 EV / FCFF）：
+- 经营必需现金率由 LLM 参考历年「现金 / 营收」估计；超额现金 = max(0, 现金 − 经营必需现金)
+- 主口径企业价值 = 市值 + 有息负债 − 超额现金；有息负债只含借款、债券、租赁等需付息/需清偿的债务
+- 主口径核心生意价格 = 企业价值 − 非经营性投资资产（权益投资 + 金融资产 + 投资性房地产）
+- 压力测试口径 = 市值 − 超额现金 + 总负债 − 非经营性投资资产；经营负债已体现在营运资本里，
+  再加进买价属于双重保守，只作清算/压力测试，不作主结论
+- 分母匹配：主口径回本用「未扣息所有者收益」= 归母净利润 + 折旧摊销 − 维持性资本开支
+  + 营运资本变动 + 税后利息加回；税后利息 = 利息费用 × (1 − 所得税费用/利润总额)
+- 自由现金流 FCF = 经营活动现金流净额 − 资本开支；作对照（国内现金流量表中利息多在筹资端）
+- 近 3 年资本开支 ≥ 前 3 年 1.2 倍视为扩张期，额外给「投资放量口径」（现金流回到历史峰值）
 
 不折现、不做 DCF；所有结论由代码算出，LLM 只负责写成白话。
 """
@@ -21,16 +24,22 @@ from __future__ import annotations
 from typing import Any
 
 _EQUITY_INVEST_CODES = (
-    "LONG_EQUITY_INVEST",       # 长期股权投资
+    "LONG_EQUITY_INVEST",       # 长期股权投资 / 联营公司权益
     "OTHER_EQUITY_INVEST",      # 其他权益工具投资
+    "JOINT_VENTURE_INVEST",     # 合营公司权益
+    "004001019",                # 港股「其他投资」（权益法核算）
+    "004001017",                # 港股「长期投资」
 )
 _FINANCIAL_INVEST_CODES = (
-    "TRADE_FINASSET",           # 交易性金融资产
+    "TRADE_FINASSET",           # 交易性金融资产 / 流动公允价值金融资产
     "FVTPL_FINASSET",           # FVTPL（新）
     "FVTOCI_FINASSET",          # FVTOCI（新）
     "TRADE_FINASSET_NOTFVTPL",  # FVTOCI（旧口径）
     "HOLD_MATURITY_INVEST",     # 持有至到期投资
+    "NONCURRENT_FINASSET",      # 港股「指定以公允价值记账之金融资产（非流动）」
+    "OTHER_CURRENT_FINASSET",   # 港股「其他金融资产（流动）」
     "OTHER_NONCURRENT_FINASSET",  # 其他非流动金融资产
+    "004002008",                # 港股「短期投资」
     "INVEST_REALESTATE",        # 投资性房地产
 )
 
@@ -43,6 +52,18 @@ def _num(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return result if result == result and abs(result) != float("inf") else None
+
+
+def _median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    count = len(ordered)
+    return (
+        ordered[count // 2]
+        if count % 2 == 1
+        else (ordered[count // 2 - 1] + ordered[count // 2]) / 2.0
+    )
 
 
 def growth_rate_from_profits(profits: list[float | None]) -> float | None:
@@ -211,7 +232,12 @@ def analyze_free_cash_flow(history: list[dict[str, Any]]) -> dict[str, Any] | No
     series: list[dict[str, Any]] = []
     for row in history:
         ocf = _num(row.get("ocf"))
-        capex = _num(row.get("capex"))
+        # FCF 专用资本开支可用 TTM 四季汇总补齐；它不参与所有者收益的「维持性资本开支」估计。
+        fcf_capex = _num(row.get("fcf_capex"))
+        capex = fcf_capex if fcf_capex is not None else _num(row.get("capex"))
+        capex_source = (
+            row.get("fcf_capex_source") or ("年报资本开支" if capex is not None else "数据缺失")
+        )
         year = row.get("year")
         if ocf is None:
             continue
@@ -219,6 +245,7 @@ def analyze_free_cash_flow(history: list[dict[str, Any]]) -> dict[str, Any] | No
             "year": year,
             "ocf": ocf,
             "capex": capex,
+            "capex_source": capex_source,
             "fcf": ocf - (capex or 0.0),
         })
     if not series:
@@ -241,7 +268,13 @@ def analyze_free_cash_flow(history: list[dict[str, Any]]) -> dict[str, Any] | No
         prior = [item["capex"] for item in series[-6:-3] if item["capex"] is not None]
         if recent and prior and sum(prior) > 0:
             capex_trend = (sum(recent) / len(recent)) / (sum(prior) / len(prior))
-    expansion = capex_trend is not None and capex_trend >= 1.2
+    # 数据不足时必须返回 None（未知），不能返回 False（未加大）：
+    # 否则叙述层会把「没有可比数据」误写成「资本开支未加大」。
+    expansion = None if capex_trend is None else capex_trend >= 1.2
+    capex_status = (
+        "数据不足，无法判定是否加大" if expansion is None
+        else ("近 3 年资本开支加大" if expansion else "有可比数据但未加大")
+    )
 
     return {
         "series": series,
@@ -249,15 +282,19 @@ def analyze_free_cash_flow(history: list[dict[str, Any]]) -> dict[str, Any] | No
         "latest_year": latest["year"],
         "latest_ocf": latest["ocf"],
         "latest_capex": latest["capex"],
+        "latest_capex_source": latest["capex_source"],
         "median_5y_fcf": median,
         "peak_fcf": peak_item["fcf"],
         "peak_year": peak_item["year"],
         "fcf_growth": growth_rate_from_profits(values[-10:]),
         "capex_trend": capex_trend,
         "capex_expansion": expansion,
+        "capex_status": capex_status,
         "note": (
-            "FCF = 经营活动现金流量净额 − 购建固定资产无形资产和其他长期资产支付的现金；"
+            "FCF = 经营活动现金流量净额 − 购建固定资产无形资产和其他长期资产支付的现金"
+            "（港股若年报只给 TTM 四季汇总，则用该值补齐 FCF，不拿它估计维持性资本开支）；"
             "近 3 年资本开支达到前 3 年 1.2 倍视为扩张期，额外给投资放量口径。"
+            "缺少可比年度资本开支时 capex_expansion 为 null，表示无法判定，绝非「未加大」。"
         ),
     }
 
@@ -294,6 +331,19 @@ def analyze_owner_earnings(history: list[dict[str, Any]]) -> dict[str, Any] | No
         wc_parts = [value for value in (inv_chg, rece_chg, pay_chg) if value is not None]
         wc_change = sum(wc_parts) if wc_parts else None
         capex = _num(row.get("capex"))
+        interest = _num(row.get("interest"))
+        income_tax = _num(row.get("income_tax"))
+        pretax_profit = _num(row.get("total_profit"))
+        tax_rate = None
+        if income_tax is not None and pretax_profit is not None and pretax_profit > 0:
+            tax_rate = min(1.0, max(0.0, income_tax / pretax_profit))
+        # 税率缺失时按税前金额处理并标记，避免用假设税率编造数字。
+        after_tax_interest = None if interest is None else interest * (1.0 - (tax_rate or 0.0))
+        investment_income = _num(row.get("investment_income"))
+        after_tax_investment_income = (
+            None if investment_income is None
+            else investment_income * (1.0 - (tax_rate or 0.0))
+        )
         series.append({
             "year": row.get("year"),
             "profit": profit,
@@ -301,6 +351,11 @@ def analyze_owner_earnings(history: list[dict[str, Any]]) -> dict[str, Any] | No
             "depreciation_amortization": depr,
             "capex": capex,
             "working_capital_change": wc_change,
+            "interest_expense": interest,
+            "tax_rate": tax_rate,
+            "after_tax_interest": after_tax_interest,
+            "investment_income": investment_income,
+            "after_tax_investment_income": after_tax_investment_income,
         })
 
     # 维持性资本开支 = 近 10 年最低年度资本开支（不含缺失年）
@@ -315,18 +370,25 @@ def analyze_owner_earnings(history: list[dict[str, Any]]) -> dict[str, Any] | No
         if item["working_capital_change"] is not None:
             owner += item["working_capital_change"]
         item["owner_earnings"] = owner
+        item["owner_earnings_unlevered"] = owner + (item["after_tax_interest"] or 0.0)
+        # 非经营投资资产已全额从买价扣除，其收益必须从分母剔除，避免双重计算。
+        item["owner_earnings_ex_investments"] = (
+            item["owner_earnings_unlevered"] - (item["after_tax_investment_income"] or 0.0)
+        )
         item["maintenance_capex"] = maintenance
 
     values = [item["owner_earnings"] for item in series]
+    unlevered_values = [item["owner_earnings_unlevered"] for item in series]
+    ex_investment_values = [item["owner_earnings_ex_investments"] for item in series]
     latest = series[-1] if series else None
-    last_five = sorted(values[-5:])
-    count = len(last_five)
-    median = (
-        last_five[count // 2]
-        if count % 2 == 1
-        else (last_five[count // 2 - 1] + last_five[count // 2]) / 2.0
-    ) if last_five else None
     peak = max(series, key=lambda item: item["owner_earnings"]) if series else None
+    unlevered_peak = max(series, key=lambda item: item["owner_earnings_unlevered"]) if series else None
+    ex_investment_peak = max(series, key=lambda item: item["owner_earnings_ex_investments"]) if series else None
+    tax_missing = sum(
+        1 for item in series
+        if (item["interest_expense"] is not None or item["investment_income"] is not None)
+        and item["tax_rate"] is None
+    )
     return {
         "series": series,
         "maintenance_capex": maintenance,
@@ -335,13 +397,42 @@ def analyze_owner_earnings(history: list[dict[str, Any]]) -> dict[str, Any] | No
         "latest_profit": latest["profit"] if latest else None,
         "latest_depreciation_amortization": latest["depreciation_amortization"] if latest else None,
         "latest_working_capital_change": latest["working_capital_change"] if latest else None,
-        "median_5y_owner_earnings": median,
+        "median_5y_owner_earnings": _median(values[-5:]),
         "peak_owner_earnings": peak["owner_earnings"] if peak else None,
         "peak_year": peak["year"] if peak else None,
         "owner_growth": growth_rate_from_profits(values[-10:]),
+        "latest_interest_expense": latest["interest_expense"] if latest else None,
+        "latest_tax_rate": latest["tax_rate"] if latest else None,
+        "latest_after_tax_interest": latest["after_tax_interest"] if latest else None,
+        "latest_unlevered_owner_earnings": latest["owner_earnings_unlevered"] if latest else None,
+        "median_5y_unlevered_owner_earnings": _median(unlevered_values[-5:]),
+        "peak_unlevered_owner_earnings": (
+            unlevered_peak["owner_earnings_unlevered"] if unlevered_peak else None
+        ),
+        "peak_unlevered_year": unlevered_peak["year"] if unlevered_peak else None,
+        "unlevered_growth": growth_rate_from_profits(unlevered_values[-10:]),
+        "latest_investment_income": latest["investment_income"] if latest else None,
+        "latest_after_tax_investment_income": (
+            latest["after_tax_investment_income"] if latest else None
+        ),
+        "latest_owner_earnings_ex_investments": (
+            latest["owner_earnings_ex_investments"] if latest else None
+        ),
+        "median_5y_owner_earnings_ex_investments": _median(ex_investment_values[-5:]),
+        "peak_owner_earnings_ex_investments": (
+            ex_investment_peak["owner_earnings_ex_investments"] if ex_investment_peak else None
+        ),
+        "peak_ex_investments_year": ex_investment_peak["year"] if ex_investment_peak else None,
+        "ex_investments_growth": growth_rate_from_profits(ex_investment_values[-10:]),
+        "tax_rate_missing_years": tax_missing,
         "note": (
-            "所有者收益 = 归母净利润 + 折旧摊销 − 维持性资本开支（近 10 年最低资本开支近似）"
-            " + 营运资本变动（存货的减少 + 经营性应收的减少 + 经营性应付的增加）。"
+            "含息所有者收益 = 归母净利润 + 折旧摊销 − 维持性资本开支（近 10 年最低资本开支近似）"
+            " + 营运资本变动（存货的减少 + 经营性应收的减少 + 经营性应付的增加）；"
+            "未扣息所有者收益 = 含息所有者收益 + 税后利息（利息费用 × (1 − 所得税费用/利润总额)），"
+            "用于匹配市值 + 有息负债的买价口径；"
+            "剔除投资后所有者收益 = 未扣息所有者收益 − 税后投资收益（联营/合营溢利、投资收益、"
+            "公允价值变动收益、利息收入），因为对应投资资产已全额从买价扣除；"
+            "税率缺失年份按税前金额处理并在 tax_rate_missing_years 标记。"
         ),
     }
 
@@ -463,32 +554,46 @@ def compute_rough_valuation(
     net_cash = None if money is None or debt is None else money - debt
     excess = (operating_cash or {}).get("excess_cash")
     liabilities = _num(total_liabilities)
+    # 主口径：国际通行 EV 思路，只把需要付息/清偿的有息负债计入买价。
     enterprise_price = (
+        cap + float(debt) - float(excess)
+        if cap is not None and excess is not None and debt is not None
+        else None
+    )
+    # 压力测试：旧的宽口径，总负债含应付/预收等无息经营负债，会与营运资本重复计算。
+    stress_enterprise_price = (
         cap - float(excess) + liabilities
         if cap is not None and excess is not None and liabilities is not None
         else None
     )
     non_operating = (assets or {}).get("non_operating_assets")
-    core_price = (
-        enterprise_price - float(non_operating)
-        if enterprise_price is not None and non_operating is not None
-        else enterprise_price
-    )
-    if core_price is not None and core_price <= 0:
-        core_price = None
+
+    def after_non_operating(value: float | None) -> float | None:
+        if value is None:
+            return None
+        result = value - float(non_operating) if non_operating is not None else value
+        return result if result > 0 else None
+
+    core_price = after_non_operating(enterprise_price)
+    stress_price = after_non_operating(stress_enterprise_price)
 
     fcf = free_cash_flow or {}
     owner = owner_earnings or {}
 
-    def build_scenarios(cash_flows: dict[str, Any], flow_name: str) -> list[dict[str, Any]]:
-        """按同一套三口径生成回本情景；flow_name 用于标注用的是哪种现金流。"""
+    def build_scenarios(
+        cash_flows: dict[str, Any],
+        flow_name: str,
+        price: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """按同一套三口径生成回本情景；price 缺省用主口径核心买价。"""
 
+        target = core_price if price is None else price
         latest = _num(cash_flows.get("latest_value"))
         median = _num(cash_flows.get("median_5y_value"))
         peak = _num(cash_flows.get("peak_value"))
         rate_value = _num(cash_flows.get("growth"))
         result: list[dict[str, Any]] = []
-        if core_price is None:
+        if target is None:
             return result
         if latest is not None:
             result.append({
@@ -496,7 +601,7 @@ def compute_rough_valuation(
                 "basis": f"{cash_flows.get('latest_year')} 年{flow_name}",
                 "cash_flow": latest,
                 "growth": 0.0,
-                "years": payback_years(core_price, latest, 0.0, max_years),
+                "years": payback_years(target, latest, 0.0, max_years),
             })
         if median is not None:
             result.append({
@@ -504,7 +609,7 @@ def compute_rough_valuation(
                 "basis": f"近 5 年{flow_name}中位数 + 近 10 年增速",
                 "cash_flow": median,
                 "growth": rate_value,
-                "years": payback_years(core_price, median, rate_value, max_years),
+                "years": payback_years(target, median, rate_value, max_years),
             })
         if fcf.get("capex_expansion") and peak is not None:
             result.append({
@@ -515,17 +620,36 @@ def compute_rough_valuation(
                 ),
                 "cash_flow": peak,
                 "growth": 0.0,
-                "years": payback_years(core_price, peak, 0.0, max_years),
+                "years": payback_years(target, peak, 0.0, max_years),
             })
         return result
 
+    # 分母与买价匹配：买价含利息债务且已扣投资资产，现金流需加回税后利息、剔除投资收益。
+    def pick(*keys: str) -> Any:
+        for key in keys:
+            if owner.get(key) is not None:
+                return owner.get(key)
+        return None
+
     owner_flow = {
         "latest_year": owner.get("latest_year"),
-        "latest_value": owner.get("latest_owner_earnings"),
-        "median_5y_value": owner.get("median_5y_owner_earnings"),
-        "peak_value": owner.get("peak_owner_earnings"),
-        "peak_year": owner.get("peak_year"),
-        "growth": owner.get("owner_growth"),
+        "latest_value": pick(
+            "latest_owner_earnings_ex_investments",
+            "latest_unlevered_owner_earnings",
+            "latest_owner_earnings",
+        ),
+        "median_5y_value": pick(
+            "median_5y_owner_earnings_ex_investments",
+            "median_5y_unlevered_owner_earnings",
+            "median_5y_owner_earnings",
+        ),
+        "peak_value": pick(
+            "peak_owner_earnings_ex_investments",
+            "peak_unlevered_owner_earnings",
+            "peak_owner_earnings",
+        ),
+        "peak_year": pick("peak_ex_investments_year", "peak_unlevered_year", "peak_year"),
+        "growth": pick("ex_investments_growth", "unlevered_growth", "owner_growth"),
     }
     fcf_flow = {
         "latest_year": fcf.get("latest_year"),
@@ -535,9 +659,10 @@ def compute_rough_valuation(
         "peak_year": fcf.get("peak_year"),
         "growth": fcf.get("fcf_growth"),
     }
-    owner_scenarios = build_scenarios(owner_flow, "所有者收益")
-    fcf_scenarios = build_scenarios(fcf_flow, "FCF")
-    scenarios = owner_scenarios or fcf_scenarios  # 主口径：所有者收益；缺失时回退 FCF
+    owner_scenarios = build_scenarios(owner_flow, "剔除投资后所有者收益", core_price)
+    stress_scenarios = build_scenarios(owner_flow, "剔除投资后所有者收益", stress_price)
+    fcf_scenarios = build_scenarios(fcf_flow, "FCF", core_price)
+    scenarios = owner_scenarios or fcf_scenarios  # 主口径：剔除投资后所有者收益；缺失时回退 FCF
 
     static_years = (
         owner_scenarios[0]["years"]
@@ -554,9 +679,15 @@ def compute_rough_valuation(
         "excess_cash": excess,
         "total_liabilities": liabilities,
         "enterprise_price": enterprise_price,
+        "enterprise_price_stress": stress_enterprise_price,
         "assets": assets,
         "non_operating_assets": non_operating,
         "core_business_price": core_price,
+        "core_business_price_stress": stress_price,
+        "pricing_basis": (
+            "主口径：市值 + 有息负债 − 超额现金 − 非经营投资资产（公允价值投资/权益法投资/短期投资全扣，匹配剔除投资收益的现金流）；"
+            "压力测试：市值 − 超额现金 + 总负债 − 非经营投资资产（经营负债与营运资本重复计入，仅作保守校验）"
+        ),
         "annual_profit": profit,
         "growth": rate,
         "static_payback_years": static_years,
@@ -566,12 +697,16 @@ def compute_rough_valuation(
         "owner_earnings": owner,
         "asset_quality": asset_quality,
         "payback_scenarios": scenarios,
+        "payback_scenarios_stress": stress_scenarios,
         "payback_scenarios_fcf": fcf_scenarios,
-        "primary_flow": "所有者收益" if owner_scenarios else "FCF",
+        "primary_flow": "剔除投资后所有者收益" if owner_scenarios else "FCF",
         "note": (
-            "经营必需现金按历史现金收入比假设，仅超额现金可从买价扣除；"
-            "企业价格 = 市值 − 超额现金 + 总负债；核心生意价格 = 企业价格 − 非经营投资资产；"
-            "主口径回本按所有者收益（净利润 + 折旧摊销 − 维持性资本开支 ± 营运资本变动）"
-            "累计覆盖核心生意价格，FCF 作对照；均不折现，不等于真实投资回收期。"
+            "主口径企业价值 = 市值 + 有息负债 − 超额现金；核心生意价格 = 企业价值 − 非经营投资资产"
+            "（公允价值投资、权益法投资、短期投资、投资物业全额扣除）。"
+            "有息负债只含借款/债券/租赁等需付息或清偿的债务，应付/预收等无息经营负债已体现在营运资本变动里，"
+            "不进主口径买价；总负债版本只作清算/压力测试。"
+            "主口径回本按剔除投资后所有者收益（净利润 + 折旧摊销 − 维持性资本开支 ± 营运资本变动"
+            " + 税后利息加回 − 税后投资收益）累计覆盖核心生意价格，FCF 作对照；"
+            "均不折现，不等于真实投资回收期。"
         ),
     }

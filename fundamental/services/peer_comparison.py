@@ -8,7 +8,7 @@
 - 营收/净利/ROE：financials 表 FY 报告期。
 - OCF：statement_items.NETCASH_OPERATE 的 FY 值（元）。
 - FCF：extracted_financial_items.FCF_DISCLOSED 的 FY 值（元），推导口径带 status。
-- PE/PB/股价：kline + valuations 日频序列，抽样后交前端。
+- PE/PB/股价：kline + 财报/估值对齐序列，抽样后交前端；港股 PE/PB 不读 F10 快照。
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from typing import Any
 from fundamental.analysis import peer_comparison
 from fundamental.services.analyze import analyze_stock
 from fundamental.services.risk_free import resolve_risk_free  # noqa: F401  保留导入一致性
+from fundamental.services.valuation_history import build_valuation_history
 from fundamental.storage import db, repository
 from fundamental.utils.symbols import parse_symbol
 
@@ -91,19 +92,6 @@ def _fetch_price_series(conn: Any, stock_id: int) -> tuple[list[str], list[float
     return dates, closes
 
 
-def _fetch_valuation_series(conn: Any, stock_id: int) -> tuple[list[str], list[float | None], list[float | None]]:
-    rows = repository.fetch_all(
-        conn,
-        "SELECT trade_date, pe_ttm, pb_mrq FROM valuations WHERE stock_id = ? ORDER BY trade_date ASC",
-        (stock_id,),
-    )
-    return (
-        [str(row["trade_date"])[:10] for row in rows],
-        [row["pe_ttm"] for row in rows],
-        [row["pb_mrq"] for row in rows],
-    )
-
-
 def _snapshot_price(conn: Any, stock_id: int) -> float | None:
     row = repository.fetch_one(
         conn,
@@ -131,6 +119,7 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
         prices: dict[str, dict[str, list[Any]]] = {}
         pe_series: dict[str, dict[str, list[Any]]] = {}
         pb_series: dict[str, dict[str, list[Any]]] = {}
+        valuation_fx: dict[str, dict[str, Any]] = {}
 
         for symbol in unique:
             stock_id = _symbol_to_id(conn, symbol)
@@ -193,7 +182,19 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
                 "normalized": peer_comparison.normalize_price(sampled["values"]),
             }
 
-            val_dates, pe_values, pb_values = _fetch_valuation_series(conn, stock_id)
+            # PE/PB 不能直接读 valuations：港股 F10 仅存「当前快照按报告期重复」，
+            # 画出来是一条水平线。统一走报告页的对齐口径：A 股优先日频估值，
+            # 港股用财报 EPS_TTM/BPS + 日 K 推导，并按 HKD→CNY 换算。
+            try:
+                aligned = build_valuation_history(conn, symbol)
+                if aligned.get("fx"):
+                    valuation_fx[symbol] = aligned["fx"]
+                val_dates = aligned["dates"]
+                pe_values = aligned["pe"]
+                pb_values = aligned["pb"]
+            except Exception as exc:  # 单标的对齐失败只留空该标的图，不影响整页
+                notes.append(f"{symbol}：估值历史对齐失败（{type(exc).__name__}），PE/PB 图留空。")
+                val_dates, pe_values, pb_values = [], [], []
             sampled_pe = peer_comparison.sample_series(val_dates, pe_values, _MAX_SERIES_POINTS)
             sampled_pb = peer_comparison.sample_series(val_dates, pb_values, _MAX_SERIES_POINTS)
             pe_series[symbol] = sampled_pe
@@ -231,6 +232,17 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
     )
     notes.append("增速由代码按 (本期/上期−1) 计算，上期缺失或为负时留空，不以 0 补位。")
     notes.append(
+        "PE/PB 历史统一按交易日对齐：A 股优先用日频估值，缺口用财报口径补齐；"
+        "港股 F10 只存当期快照，不能当历史序列，改用财报 EPS_TTM/BPS 与日 K 推导。"
+    )
+    if valuation_fx:
+        fx = next(iter(valuation_fx.values()))
+        notes.append(
+            "港股 PE/PB 推导时收盘价按 HKD→CNY 换算（汇率 "
+            + f"{fx.get('rate')}，来源 {fx.get('source')}，日期 {fx.get('date') or '未标注'}"
+            + "），与财报人民币口径一致。"
+        )
+    notes.append(
         "买入溢价 = 现价 / 内在价值中枢 − 1，中枢默认取相对估值（历史 PE 分位）区间中点；"
         "为正表示买贵了，为负表示有安全边际；溢价率不构成买卖建议。"
     )
@@ -249,6 +261,7 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
         "prices": prices,
         "pe_history": pe_series,
         "pb_history": pb_series,
+        "valuation_fx": valuation_fx,
         "fcf_status": fcf_status,
         "primary_method": primary_method,
         "notes": notes,

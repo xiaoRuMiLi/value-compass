@@ -11,7 +11,7 @@ from fundamental.config import load_settings
 from fundamental.utils import paths
 
 # 解读类提示词接入共享的独立判断准则，旧缓存里的"数字复述"文案全部失效。
-_NARRATIVE_VERSION = 11
+_NARRATIVE_VERSION = 15
 
 # 大师档案/输入结构升级时递增，只让大师解读缓存失效，不影响其他叙述缓存。
 _MASTERS_PROMPT_VERSION = 6
