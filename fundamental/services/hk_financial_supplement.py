@@ -244,12 +244,16 @@ def extract_cashflow_ttm(symbol: str) -> dict[str, Any]:
       "available": bool, "ocf_ttm_yi": float|None, "capex_ttm_yi": float|None,
       "interest_income_yi": float|None, "interest_expense_yi": float|None,
       "reported_fcf_ttm_yi": float|None, "quarters": [...], "note": str,
+      "flow_period": str|None, "interest_period": str|None,
     }
+    flow_period 是 OCF/资本开支 TTM 覆盖的季度区间（如「2025Q4—2026Q3」），
+    interest_period 是利息收支所取年报期（如「2025 年报」），供前端标注口径时点。
     """
     empty = {
         "available": False, "ocf_ttm_yi": None, "capex_ttm_yi": None,
         "interest_income_yi": None, "interest_expense_yi": None,
         "reported_fcf_ttm_yi": None, "quarters": [], "note": "",
+        "flow_period": None, "interest_period": None,
     }
     docs = _load_report_texts(symbol)
     if not docs:
@@ -329,10 +333,23 @@ def extract_cashflow_ttm(symbol: str) -> dict[str, Any]:
 
     ocf_ttm = total("ocf_yi")
     capex_ttm = total("capex_yi")
+
+    def period_label(q: dict[str, Any]) -> str:
+        return f"{q['period']}Q{q['quarter']}"
+
+    # 期间信息随取数一起返回，供计算器/提示标注，避免 TTM 与年报利息被误读成同一期间。
+    flow_period = f"{period_label(recent[0])}—{period_label(recent[-1])}" if len(recent) > 1 else (
+        period_label(recent[0]) if recent else None
+    )
+    interest_period = None
+    if annuals:
+        interest_period = f"{annuals[0].get('period')} 年报"
+
     note = (
-        "港股现金流量表长表在行情源不存在，OCF 与资本开支取财报原文「自由现金流」段落"
-        "（经营活动现金净额、资本开支付款）按最近四个季度汇总；"
-        "利息收入/财务成本取最新年报损益表（财务成本含汇兑损益，按原文金额计入）。"
+        f"OCF 与资本开支取财报原文「自由现金流」段落（经营活动现金净额、资本开支付款），"
+        f"按最近四个季度汇总（{flow_period or '期间未知'}），不是单一年度全年值；"
+        f"利息收入/财务成本取 {(interest_period or '最新年报').replace(' ', '')}损益表"
+        "（财务成本含汇兑损益，按原文金额计入），与现金流期间不同。"
         "公司披露的自由现金流还扣除了媒体内容付款与租赁负债付款，口径比标准 FCF 更严，"
         "故两者数值不同，媒体内容/租赁在下方季度明细中单列。"
     )
@@ -349,6 +366,8 @@ def extract_cashflow_ttm(symbol: str) -> dict[str, Any]:
         "interest_expense_yi": interest_expense,
         "reported_fcf_ttm_yi": total("fcf_yi"),
         "quarters": recent,
+        "flow_period": flow_period,
+        "interest_period": interest_period,
         "note": note,
     }
 

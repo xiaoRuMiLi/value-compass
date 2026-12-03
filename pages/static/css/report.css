@@ -1778,6 +1778,7 @@ details[open] > .fx-sig-head::before { content: "▾"; }
 .calc-field.full { grid-column: 1 / -1; }
 .calc-field label { font-size: 12px; color: #374151; font-weight: 500; }
 .calc-field label .unit { color: #9ca3af; font-weight: 400; margin-left: 3px; }
+.calc-field label .unit.period-tag { color: #b45309; }
 .calc-field input, .calc-field select {
   padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 5px;
   font-size: 13px; color: #111827; width: 100%; box-sizing: border-box;

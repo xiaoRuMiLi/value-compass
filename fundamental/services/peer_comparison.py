@@ -7,7 +7,8 @@
 数据口径：
 - 营收/净利/ROE：financials 表 FY 报告期。
 - OCF：statement_items.NETCASH_OPERATE 的 FY 值（元）。
-- FCF：extracted_financial_items.FCF_DISCLOSED 的 FY 值（元），推导口径带 status。
+- FCF：extracted_financial_items.FCF_DISCLOSED 按年内已披露季度合计（元），FY 行不是全年；
+  推导口径带 status 与季度数。
 - PE/PB/股价：kline + 财报/估值对齐序列，抽样后交前端；港股 PE/PB 不读 F10 快照。
 """
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from fundamental.analysis import peer_comparison
+from fundamental.analysis.balance_breakdown import annualize_flow_by_year
 from fundamental.services.analyze import analyze_stock
 from fundamental.services.risk_free import resolve_risk_free  # noqa: F401  保留导入一致性
 from fundamental.services.valuation_history import build_valuation_history
@@ -63,22 +65,40 @@ def _fetch_ocf(conn: Any, stock_id: int) -> dict[str, float | None]:
     return {str(row["report_date"])[:4]: row["item_value"] for row in rows}
 
 
-def _fetch_fcf(conn: Any, stock_id: int) -> tuple[dict[str, float | None], dict[str, str]]:
+def _fetch_fcf(
+    conn: Any, stock_id: int
+) -> tuple[dict[str, float | None], dict[str, str], dict[str, int]]:
+    """按自然年汇总已披露季度 FCF；FY 行只是 Q4，不能当全年值。"""
     rows = repository.fetch_all(
         conn,
         "SELECT report_date, value_cny, status FROM extracted_financial_items "
-        "WHERE stock_id = ? AND field_code = 'FCF_DISCLOSED' AND report_type = 'FY' "
+        "WHERE stock_id = ? AND field_code = 'FCF_DISCLOSED' "
         "ORDER BY report_date ASC",
         (stock_id,),
     )
-    values: dict[str, float | None] = {}
+    labels: list[str] = []
+    values_yi: list[float | None] = []
+    for row in rows:
+        labels.append(str(row["report_date"])[:10])
+        value = row["value_cny"]
+        values_yi.append(round(float(value) / 1e8, 2) if value is not None else None)
+
+    annualized = annualize_flow_by_year(labels, values_yi)
+    values: dict[str, float | None] = {
+        year: bucket["value"] * 1e8 for year, bucket in annualized.items()
+    }
+    quarters: dict[str, int] = {
+        year: bucket["quarters"] for year, bucket in annualized.items()
+    }
     statuses: dict[str, str] = {}
     for row in rows:
         year = str(row["report_date"])[:4]
-        values[year] = row["value_cny"]
-        if row["status"]:
-            statuses[year] = str(row["status"])
-    return values, statuses
+        status = str(row["status"]) if row["status"] else ""
+        if not status:
+            continue
+        if status == "derived" or year not in statuses:
+            statuses[year] = status
+    return values, statuses, quarters
 
 
 def _fetch_price_series(conn: Any, stock_id: int) -> tuple[list[str], list[float | None]]:
@@ -115,6 +135,7 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
         meta: dict[str, dict[str, Any]] = {}
         metric_by_symbol: dict[str, dict[str, dict[str, float | None]]] = {}
         fcf_status: dict[str, dict[str, str]] = {}
+        fcf_quarters: dict[str, dict[str, int]] = {}
         premium: dict[str, dict[str, Any]] = {}
         prices: dict[str, dict[str, list[Any]]] = {}
         pe_series: dict[str, dict[str, list[Any]]] = {}
@@ -137,7 +158,7 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
 
             metrics = _fetch_fy_metrics(conn, stock_id)
             metrics["ocf"] = _fetch_ocf(conn, stock_id)
-            fcf_values, fcf_status[symbol] = _fetch_fcf(conn, stock_id)
+            fcf_values, fcf_status[symbol], fcf_quarters[symbol] = _fetch_fcf(conn, stock_id)
             metrics["fcf"] = fcf_values
             metric_by_symbol[symbol] = metrics
 
@@ -228,7 +249,8 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
     )
     notes.append(
         "营收/净利/ROE 取年报披露值；OCF 取现金流量表经营活动净额；"
-        "FCF 取库内推导记录（OCF−CapEx），status=derived 表示代码推导而非公司直接披露。"
+        "FCF 按年内已披露季度加总，FY 行只是第四季单季值、不再当全年；"
+        "status=derived 表示代码推导而非公司直接披露，不足四季的年份不是完整年度。"
     )
     notes.append("增速由代码按 (本期/上期−1) 计算，上期缺失或为负时留空，不以 0 补位。")
     notes.append(
@@ -263,6 +285,7 @@ def build_peer_comparison(symbols: list[str], primary_method: str = "relative") 
         "pb_history": pb_series,
         "valuation_fx": valuation_fx,
         "fcf_status": fcf_status,
+        "fcf_quarters": fcf_quarters,
         "primary_method": primary_method,
         "notes": notes,
     }

@@ -115,6 +115,29 @@ class CashflowBreakdownTest(unittest.TestCase):
         self.assertIn("自由现金流（公司披露）", names)
         self.assertNotIn("自由现金流（OCF−资本开支）", names)
 
+    def test_hk_disclosed_fcf_year_is_sum_of_quarters_not_fy_row(self) -> None:
+        extracted = [
+            {"field_code": "FCF_DISCLOSED", "report_date": date,
+             "report_type": report_type, "value_cny": value}
+            for date, report_type, value in (
+                ("2025-03-31", "Q1", 100.0),
+                ("2025-06-30", "H1", 200.0),
+                ("2025-09-30", "Q3", 300.0),
+                ("2025-12-31", "FY", 400.0),  # FY 行只是 Q4，不是全年
+                ("2026-03-31", "Q1", 50.0),
+                ("2026-06-30", "H1", 60.0),
+            )
+        ]
+        v = build_cashflow_breakdown([], currency="HKD", extracted_rows=extracted)
+        fcf = next(i for i in v["sections"]["supplement"]["items"]
+                   if i["name"] == "自由现金流（公司披露）")
+        by_year = dict(zip(v["year_labels"], fcf["yearly_values"]))
+        quarters = dict(zip(v["year_labels"], fcf["yearly_quarters"]))
+        self.assertEqual(by_year["2025年"], 1000.0)
+        self.assertEqual(by_year["2026年"], 110.0)
+        self.assertEqual(quarters["2025年"], 4)
+        self.assertEqual(quarters["2026年"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

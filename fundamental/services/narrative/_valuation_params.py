@@ -301,17 +301,19 @@ def _fallback_params(facts: dict[str, Any]) -> dict[str, Any]:
 
 
 def _dividend_reinvestment(
-    dps: float | None, price: float | None, growth: float, years: int = 10
+    dps: float | None, price: float | None, growth: float, years: int = 10,
+    initial_capital: float = 1_000_000.0,
 ) -> dict[str, Any] | None:
-    """10 年股息复投预期：每年股息按收盘价再买入，股价按增长率 g 增长。
+    """10 年股息复投预期：按固定本金买入，每年股息按当年收盘价再买入，股价按 g 增长。
 
-    返回 10 年末持股数、期末市值、累计投入与简单年化，用于把抽象估值具象化。
+    默认本金 100 万，比「期初 1 股」更贴近真实投入，也便于理解复投带来的股数增长。
+    返回期初/期末股数、期末市值、累计股息与回报，用于把抽象估值具象化。
     """
 
-    if not dps or not price or price <= 0:
+    if not dps or not price or price <= 0 or initial_capital <= 0:
         return None
-    shares = 1.0  # 以初始 1 股为基准
-    years_to_grow = [0.0] * (years + 1)
+    initial_shares = initial_capital / price
+    shares = initial_shares
     total_dividend = 0.0
     for year in range(1, years + 1):
         dividend_per_share = dps * (1.0 + growth) ** (year - 1)
@@ -320,15 +322,15 @@ def _dividend_reinvestment(
         total_dividend += cash
         if share_price > 0:
             shares += cash / share_price
-        years_to_grow[year] = share_price
     ending_price = price * (1.0 + growth) ** years
     ending_value = shares * ending_price
-    total_return = ending_value / price - 1.0
+    total_return = ending_value / initial_capital - 1.0
     annualized = (1.0 + total_return) ** (1.0 / years) - 1.0 if total_return > -1 else None
     return {
         "years": years,
         "growth": round(growth, 4),
-        "initial_shares": 1.0,
+        "initial_capital": initial_capital,
+        "initial_shares": round(initial_shares, 4),
         "ending_shares": round(shares, 4),
         "ending_price": round(ending_price, 2),
         "ending_value": round(ending_value, 2),

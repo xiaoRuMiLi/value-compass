@@ -5,7 +5,7 @@
   const PALETTE = ["#185FA5", "#BA7517", "#1D9E75", "#D4537E", "#7F77DD"];
   const DEFAULT_ACTIVE = ["600519.SH", "000858.SZ"];
   // 本机缓存：同一标的组合 + 估值口径的结果直接复用，关掉页面也不会重复调用模型。
-  const CACHE_PREFIX = "vc.compare.v7.";
+  const CACHE_PREFIX = "vc.compare.v8.";
   const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
   const state = {
     all: [],
@@ -436,7 +436,8 @@
     });
     document.getElementById("cmp-metric-note").textContent =
       metric === "fcf"
-        ? "自由现金流为代码推导（OCF−CapEx），status=derived；非公司直接披露值。"
+        ? "自由现金流按年内已披露季度合计；FY 行只是第四季单季值，不再当全年。"
+          + "status=derived 表示代码推导而非公司直接披露，不足四季不是完整年度。"
         : "比值型指标与金额型指标分开显示；金额单位统一为亿元。";
   }
 

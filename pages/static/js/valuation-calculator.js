@@ -54,6 +54,16 @@
     { value: "direct", label: "直接输入 FCF（港股财报原文 / 已计算值）" },
   ];
 
+  // 取数期间标注：现金流/资本开支可能来自 TTM 滚动四季，利息收支来自年报，
+  // 两者期间不同，回填到字段时分别标注，避免被误读成同一年度。
+  const PERIOD_FIELDS = {
+    ocf: "flow", capex: "flow", interestIncome: "interest", interestExpense: "interest",
+    // FCFF 桥接项来自年报资产负债表，营收来自完整财年，与现金流期间分开标注。
+    cash: "balance", fairValueAssets: "balance", equityAssets: "balance",
+    marketableSecurities: "balance", nonoperatingInvest: "balance",
+    debt: "balance", minorityEquity: "balance", revenue: "revenue",
+  };
+  let periodLabels = {};
   let modal = null;
   let current = null;
   let defaults = {};
@@ -109,6 +119,12 @@
       u.className = "unit";
       u.textContent = "（" + meta.unit + "）";
       label.appendChild(u);
+    }
+    if (periodLabels[key]) {
+      const p = document.createElement("span");
+      p.className = "unit period-tag";
+      p.textContent = "（" + periodLabels[key] + "）";
+      label.appendChild(p);
     }
     wrap.appendChild(label);
     let input;
@@ -207,7 +223,20 @@
 
     const note = document.createElement("div");
     note.className = "calc-formula-note";
-    note.textContent = FORMULA_NOTES[current] || "";
+    let noteText = FORMULA_NOTES[current] || "";
+    if (current === "adjusted_fcf" && (periodLabels.ocf || periodLabels.interestIncome)) {
+      noteText += " 本次回填期间：经营现金流/资本开支 " + (periodLabels.ocf || "未标注")
+        + "；利息收支 " + (periodLabels.interestIncome || "未标注")
+        + "；两者期间可能不同，修改时请按同一口径补齐。";
+    }
+    if (current === "fcff" && (periodLabels.ocf || periodLabels.cash || periodLabels.revenue)) {
+      noteText += " 本次回填期间：OCF/资本开支 " + (periodLabels.ocf || "未标注")
+        + "；实付利息 " + (periodLabels.interestExpense || "未标注")
+        + "；桥接资产/负债 " + (periodLabels.cash || "未标注")
+        + "；营业收入 " + (periodLabels.revenue || "未标注")
+        + "；四者期间不同，修改时请按同一口径补齐。";
+    }
+    note.textContent = noteText;
     form.appendChild(note);
 
     const result = document.createElement("div");
@@ -359,6 +388,11 @@
     current = method;
     defaultsRaw = data || {};
     defaults = Object.assign({}, data || {});
+    periodLabels = {};
+    const periods = (data && data.periods) || {};
+    for (const [key, kind] of Object.entries(PERIOD_FIELDS)) {
+      if (periods[kind]) periodLabels[key] = periods[kind];
+    }
     ensureModal();
     document.getElementById("calcTitle").textContent = METHODS[method].name + " · 自定义计算器";
     renderForm();

@@ -375,17 +375,30 @@ class TestSellsideAndCitations(unittest.TestCase):
 
 
 class TestDividendReinvestment(unittest.TestCase):
-    def test_compounds_dividends(self):
+    def test_compounds_dividends_from_one_million_capital(self):
         r = _dividend_reinvestment(dps=2.0, price=40.0, growth=0.03, years=10)
         self.assertEqual(r["years"], 10)
-        self.assertGreater(r["ending_shares"], 1.0)  # 股息再买入更多股
+        self.assertEqual(r["initial_capital"], 1_000_000.0)
+        self.assertAlmostEqual(r["initial_shares"], 25_000.0)  # 100万 / 40元
+        self.assertGreater(r["ending_shares"], r["initial_shares"])  # 股息再买入更多股
         self.assertGreater(r["total_dividend"], 0)
         self.assertGreater(r["total_return"], 0)
         self.assertIsNotNone(r["annualized"])
 
+    def test_capital_scales_amounts_but_not_returns(self):
+        """本金只改变金额规模，不改变回报率；100万口径与1股口径的年化应一致。"""
+        base = _dividend_reinvestment(dps=2.0, price=40.0, growth=0.03, years=10, initial_capital=40.0)
+        million = _dividend_reinvestment(dps=2.0, price=40.0, growth=0.03, years=10)
+        self.assertAlmostEqual(base["initial_shares"], 1.0)
+        self.assertAlmostEqual(base["total_return"], million["total_return"], places=6)
+        self.assertAlmostEqual(base["annualized"], million["annualized"], places=6)
+        # 期末市值保留两位小数，小额本金被舍入，比例允许几个单位的误差。
+        self.assertAlmostEqual(million["ending_value"] / base["ending_value"], 25_000.0, delta=2.0)
+
     def test_returns_none_without_inputs(self):
         self.assertIsNone(_dividend_reinvestment(None, 40.0, 0.03))
         self.assertIsNone(_dividend_reinvestment(2.0, None, 0.03))
+        self.assertIsNone(_dividend_reinvestment(2.0, 40.0, 0.03, initial_capital=0))
 
 
 class TestGenerateValuationParams(unittest.TestCase):

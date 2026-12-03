@@ -825,8 +825,9 @@
               esc(p.seriesName) + " " + p.value + (isPrice ? " " + ccy : " 亿元") + "</div>");
           });
           if (yearly && quarterCounts[i]) {
-            lines.push('<div style="color:#64748b">自由现金流为全年 ' + quarterCounts[i] +
-              " 个已披露季度合计</div>");
+            const n = quarterCounts[i];
+            lines.push('<div style="color:' + (n < 4 ? "#b45309" : "#64748b") + '">自由现金流为年内 '
+              + n + "/4 个已披露季度合计" + (n < 4 ? "（非完整年度）" : "") + "</div>");
           }
           return lines.join("");
         } },
@@ -865,7 +866,7 @@
       openExplanation({ period: params.name, scope: "fcf", stmtType: "", keys: [key] });
     });
     document.getElementById("fcfHint").textContent = yearly
-      ? "按自然年：FCF 全年合计 · OCF 年末累计 · 绿线为年末收盘价（右轴 " + ccy + "）"
+      ? "按自然年：FCF 为年内已披露季度合计（不足四季会提示） · OCF 年末累计 · 绿线为年末收盘价（右轴 " + ccy + "）"
       : "按财报单季：FCF 原文单季值 · OCF 差分单季值 · 绿线为期末收盘价（右轴 " + ccy + "）";
     document.getElementById("fcfNote").textContent = (src.source || f.source || "") +
       (f.available ? "" : " · 当前标的暂无可抽取的历史 FCF");
@@ -1005,6 +1006,7 @@
         name: item.name || "-",
         values: detailValues(item, isYear),
         color: DETAIL_COLORS[i % DETAIL_COLORS.length],
+        item: item,
       };
     });
     const kline = src.kline || [];
@@ -1080,10 +1082,18 @@
             out.push('<div style="color:#94a3b8">该报告期无对应行情</div>');
           }
           lines.forEach(function (s) {
-            const v = roundYi(s.values[indices[index]]);
+            const original = indices[index];
+            const v = roundYi(s.values[original]);
             if (v == null) return;
             out.push('<div><span style="color:' + s.color + '">■</span> ' + esc(s.name) +
               " " + v.toFixed(2) + " 亿元</div>");
+            const quarters = isYear && s.item ? s.item.yearly_quarters : null;
+            const n = quarters && quarters[original];
+            if (n != null) {
+              out.push('<div style="color:' + (n < 4 ? "#b45309" : "#64748b") +
+                ';margin-left:14px">年内 ' + n + "/4 个已披露季度合计" +
+                (n < 4 ? "（非完整年度）" : "") + "</div>");
+            }
           });
           const barParam = arr.find(function (p) { return p.seriesType === "bar"; });
           const itemIndex = barParam ? barParam.seriesIndex - 1 : 0;
@@ -1134,7 +1144,7 @@
     const flowFrequency = state.detailScope === "income"
       ? state.incomeFrequency : state.cashflowFrequency;
     const basis = isYear
-      ? (isFlow ? "年度累计值" : "年度（取当年末时点值）")
+      ? (isFlow ? "年度累计/已披露季度合计（不足四季会提示）" : "年度（取当年末时点值）")
       : (isFlow
           ? (flowFrequency === "cumulative" ? "财报累计值" : "差分单季值")
           : "单季时点值");

@@ -90,6 +90,8 @@
       prepaid: (inp.working_capital_changes || {}).prepaid,
       contractLiability: (inp.working_capital_changes || {}).contract_liability,
       workingCapitalAlert: (item && item.assumptions || {}).working_capital_alert,
+      // 取数期间元数据：计算器字段与取数提示据此标注 TTM / 年报口径。
+      periods: inp.periods || null,
       growth: asm.growth, discount: asm.discount,
       terminalGrowth: asm.terminal_growth, years: asm.years,
       price: item && item.current_price,
@@ -672,26 +674,30 @@
     wrap.appendChild(el("div", "vp-fcf-title", "现金流质量与取数提示（偏移项不进入公式，仅作风险提醒）"));
 
     const chips = [];
-    const addChip = (key, value) => {
+    const periods = inp.periods || {};
+    const addChip = (key, value, period) => {
       const missing = value == null || (typeof value === "number" && !Number.isFinite(value));
       // 资本开支/利息确实未取到时要明确显示「数据缺失」，不能让用户误以为是 0。
       if (missing && !["ocf", "capex", "interest_income", "interest_expense"].includes(key)) return;
-      chips.push(el("span", "val-param", `${PARAM_LABELS[key] || key} ${fmtParamValue(key, value)}`));
+      const suffix = period ? `｜${period}` : "";
+      chips.push(el("span", "val-param", `${PARAM_LABELS[key] || key} ${fmtParamValue(key, value)}${suffix}`));
     };
     addChip("years", asm.years);
-    addChip("ocf", inp.ocf);
-    addChip("capex", inp.capex);
+    // 港股现金流是 TTM 滚动四季、利息收支取年报，期间不同，必须分别标注。
+    addChip("ocf", inp.ocf, periods.flow);
+    addChip("capex", inp.capex, periods.flow);
     // 利息收入已含在经营现金流内、按 0 进公式；有原文披露值时展示披露值并标注口径，
     // 避免用户看到「0」以为漏采。计算器入参仍用公式值 0，二者不可混用。
     const disclosed = inp.interest_income_disclosed != null
       ? inp.interest_income_disclosed : src.interest_income_disclosed;
     if (disclosed != null && Number.isFinite(Number(disclosed)) && Number(disclosed) !== 0) {
       chips.push(el("span", "val-param",
-        `利息收入 ${fmtParamValue("interest_income", disclosed)}（已含经营现金流，未加回）`));
+        `利息收入 ${fmtParamValue("interest_income", disclosed)}（已含经营现金流，未加回）`
+        + (periods.interest ? `｜${periods.interest}` : "")));
     } else {
-      addChip("interest_income", inp.interest_income);
+      addChip("interest_income", inp.interest_income, periods.interest);
     }
-    addChip("interest_expense", inp.interest_expense);
+    addChip("interest_expense", inp.interest_expense, periods.interest);
     addChip("fcf", inp.fcf);
     addChip("shares", inp.shares);
     addChip("net_profit", src.net_profit);
@@ -725,10 +731,20 @@
     wrap.appendChild(el("div", "vp-fcf-title", "EV→股权价值桥接与取数提示"));
 
     const chips = [];
+    const periods = inp.periods || {};
+    const chipPeriod = (key) => ({
+      ocf: periods.flow, capex: periods.flow, fcff: periods.flow,
+      interest_expense: periods.interest,
+      cash: periods.balance, marketable_securities: periods.balance,
+      nonoperating_invest: periods.balance, debt: periods.balance,
+      minority_equity: periods.balance, revenue: periods.revenue,
+    })[key];
     const addChip = (key) => {
       const value = inp[key];
       if (value == null || (typeof value === "number" && !Number.isFinite(value))) return;
-      chips.push(el("span", "val-param", `${PARAM_LABELS[key] || key} ${fmtParamValue(key, value)}`));
+      const period = chipPeriod(key);
+      chips.push(el("span", "val-param",
+        `${PARAM_LABELS[key] || key} ${fmtParamValue(key, value)}${period ? `｜${period}` : ""}`));
     };
     chips.push(el("span", "val-param", `预测年数 ${asm.years != null ? asm.years : "-"}`));
     for (const key of ["ocf", "interest_expense", "capex", "fcff", "cash", "marketable_securities",
@@ -939,11 +955,15 @@
     const reinvest = cal.dividend_reinvestment;
     if (reinvest) {
       const ri = el("div", "vp-reinvest");
-      ri.appendChild(el("div", "vp-card-head", `10 年股息复投预期（假设股息每年增长 ${pct1(reinvest.growth)}）`));
+      const capital = reinvest.initial_capital || 1000000;
+      const initialShares = reinvest.initial_shares;
+      const fmtMoney = (v) => v == null ? "-" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+      ri.appendChild(el("div", "vp-card-head",
+        `10 年股息复投预期（期初投入 ${fmtMoney(capital)} 元，假设股息每年增长 ${pct1(reinvest.growth)}）`));
       const lines = [
-        `期初买入 1 股 → 10 年后约 ${reinvest.ending_shares} 股`,
-        `期末股价约 ${reinvest.ending_price} 元，持仓市值约 ${reinvest.ending_value} 元`,
-        `累计收到股息约 ${reinvest.total_dividend} 元`,
+        `期初 ${fmtMoney(capital)} 元按当前股价买入约 ${initialShares} 股 → 10 年后约 ${reinvest.ending_shares} 股`,
+        `期末股价约 ${reinvest.ending_price} 元，持仓市值约 ${fmtMoney(reinvest.ending_value)} 元`,
+        `累计收到股息约 ${fmtMoney(reinvest.total_dividend)} 元（已按当年股价复投买入）`,
         `总回报约 ${fmtPct(reinvest.total_return)}，年化约 ${fmtPct(reinvest.annualized)}`,
       ];
       for (const line of lines) ri.appendChild(el("div", "vp-ri-line", line));

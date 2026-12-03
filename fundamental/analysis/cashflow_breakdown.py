@@ -15,6 +15,7 @@ from .balance_breakdown import (
     _value_index,
     _yoy,
     aggregate_item_yearly,
+    annualize_flow_by_year,
     cumulative_to_single_quarter,
     yearly_labels_from,
 )
@@ -35,6 +36,7 @@ class CashflowRule:
     field: str = ""
     source_label: str = ""
     note: str = ""
+    single_quarter: bool = False  # 原文逐季披露；FY 行不代表全年
 
 
 SECTION_NAMES = {
@@ -100,7 +102,9 @@ ITEM_RULES: tuple[CashflowRule, ...] = (
     CashflowRule("自由现金流（公司披露）", ("FCF_DISCLOSED",), "supplement", "自由现金流", 1,
                  hk_only=True, statement="extracted", field="FCF_DISCLOSED",
                  source_label="财报原文披露",
-                 note="公司自定义非 IFRS 口径，可能与 OCF−资本开支不等，按原文列示。"),
+                 note="公司自定义非 IFRS 口径，逐季披露；FY 行是第四季单季值，"
+                      "年度值由已披露季度合计，缺季不补零。",
+                 single_quarter=True),
 )
 
 _BRIDGE_NAMES = (
@@ -150,8 +154,10 @@ def build_cashflow_breakdown(
     year_labels = yearly_labels_from(labels)
     current_period = labels[-1] if labels else ""
 
-    def extracted_series(field: str, balance: bool) -> tuple[list[float | None], list[float | None], list[float | None]]:
-        """返回 (累计值, 单季值, 年度值)；时点余额不生成单季值。"""
+    def extracted_series(
+        field: str, balance: bool, single_quarter: bool = False
+    ) -> tuple[list[float | None], list[float | None], list[float | None], list[int | None]]:
+        """返回 (期值, 单季值, 年度值, 年度已披露季度数)；时点余额不生成单季值。"""
         by_date = extracted.get(field, {})
         cumulative: list[float | None] = []
         for label in labels:
@@ -162,8 +168,21 @@ def build_cashflow_breakdown(
                 value = next((cols[key] for key in sorted(cols, reverse=True)
                               if key.endswith("_SINGLE")), None)
             cumulative.append(value)
-        if balance:
-            single: list[float | None] = [None] * len(labels)
+        yearly: list[float | None] = []
+        yearly_quarters: list[int | None] = [None] * len(year_labels)
+        if single_quarter and not balance:
+            # 腾讯 FCF 虽按 Q1/H1/Q3/FY 标注 report_type，原文给的是「第 N 季」
+            # 单季值，FY 行只是 Q4；不能把 FY 行当全年，也不能再差分一次。
+            single = list(cumulative)
+            annualized = annualize_flow_by_year(labels, cumulative)
+            for i, year in enumerate(year_labels):
+                bucket = annualized.get(str(year)[:4]) or {}
+                yearly.append(bucket.get("value"))
+                yearly_quarters[i] = bucket.get("quarters")
+        elif balance:
+            single = [None] * len(labels)
+            yearly = [by_date.get(f"{str(year)[:4]}-12-31", {}).get("FY")
+                      for year in year_labels]
         else:
             single = list(cumulative_to_single_quarter(labels, cumulative))
             for i, label in enumerate(labels):
@@ -172,10 +191,13 @@ def build_cashflow_breakdown(
                                  if key.endswith("_SINGLE")), None)
                 if explicit is not None:
                     single[i] = explicit
-        yearly = [by_date.get(f"{str(year)[:4]}-12-31", {}).get("FY") for year in year_labels]
-        return cumulative, single, yearly
+            yearly = [by_date.get(f"{str(year)[:4]}-12-31", {}).get("FY")
+                      for year in year_labels]
+        return cumulative, single, yearly, yearly_quarters
 
-    def series_for(rule: CashflowRule) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    def series_for(rule: CashflowRule) -> tuple[
+        list[float | None], list[float | None], list[float | None], list[int | None]
+    ]:
         if rule.kind == "computed_fcf":
             ocf = _rule_series(
                 CashflowRule("ocf", ("NETCASH_OPERATE",), "", ""), index, labels)
@@ -187,7 +209,7 @@ def build_cashflow_breakdown(
             ]
             single = cumulative_to_single_quarter(labels, cumulative)
             yearly = aggregate_item_yearly(labels, cumulative, year_labels)
-            return cumulative, single, yearly
+            return cumulative, single, yearly, [None] * len(year_labels)
         if rule.kind == "computed_fx":
             ocf = _rule_series(
                 CashflowRule("ocf", ("NETCASH_OPERATE",), "", ""), index, labels)
@@ -206,19 +228,19 @@ def build_cashflow_breakdown(
             ]
             single = cumulative_to_single_quarter(labels, cumulative)
             yearly = aggregate_item_yearly(labels, cumulative, year_labels)
-            return cumulative, single, yearly
+            return cumulative, single, yearly, [None] * len(year_labels)
         if rule.statement == "extracted":
-            return extracted_series(rule.field, rule.balance)
+            return extracted_series(rule.field, rule.balance, rule.single_quarter)
         cumulative = _rule_series(rule, index, labels)
         if rule.balance:
             single = [None] * len(labels)
         else:
             single = cumulative_to_single_quarter(labels, cumulative)
         yearly = aggregate_item_yearly(labels, cumulative, year_labels)
-        return cumulative, single, yearly
+        return cumulative, single, yearly, [None] * len(year_labels)
 
     def item_payload(rule: CashflowRule) -> dict[str, Any]:
-        values, single, yearly = series_for(rule)
+        values, single, yearly, yearly_quarters = series_for(rule)
         idx = _latest_index(values)
         sidx = _latest_index(single)
         latest = values[idx] if idx is not None else None
@@ -233,6 +255,7 @@ def build_cashflow_breakdown(
             "values": values,
             "single_values": single,
             "yearly_values": yearly,
+            "yearly_quarters": yearly_quarters,
             "latest": latest,
             "latest_date": labels[idx] if idx is not None else None,
             "latest_single": latest_single,
@@ -382,6 +405,9 @@ def build_cashflow_breakdown(
         "A 股主表为年初至今累计，单季值由相邻报告期差分；期初/期末现金为时点余额，不做差分。"
         if not is_hk else
         "港股现金流来自财报原文简明现金流量表；单季/累计按 report_type 分列，期初/期末现金不做差分。",
+        "腾讯自由现金流按季披露，FY 行只是第四季单季值；年度值由已披露季度合计，"
+        "缺季不补零并标注已披露季度数。" if is_hk else
+        "A 股自由现金流为代码按单季 OCF−资本开支推导，年度值按四季合计。",
         "腾讯口径的现金净增加额不含汇率影响，桥接以期末−期初现金校验；"
         "A 股净增加额通常已含汇率影响，倒推的汇率项接近 0 属正常。" if is_hk else
         "A 股汇率影响＝净增加额−经营净额−投资净额−筹资净额，为代码倒推值，不冒充财报披露科目。",

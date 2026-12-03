@@ -474,6 +474,31 @@ def cumulative_to_single_quarter(
     return out
 
 
+def annualize_flow_by_year(
+    labels: list[str], values: list[float | None]
+) -> dict[str, dict[str, float | int]]:
+    """把单季流量按自然年加总，并记录已披露季度数。
+
+    腾讯财报原文的 FCF_DISCLOSED 是逐季披露值，但 report_type 用的是
+    Q1/H1/Q3/FY 这类累计期标签：FY 行其实只是 Q4 单季，不是全年。
+    因此年度值必须把四个季度相加；缺季不补零，用 quarters 标注完整性。
+    """
+    buckets: dict[str, dict[str, float]] = {}
+    for label, value in zip(labels, values):
+        if value is None:
+            continue
+        year = str(label)[:4]
+        if not year.isdigit():
+            continue
+        bucket = buckets.setdefault(year, {"value": 0.0, "quarters": 0.0})
+        bucket["value"] += float(value)
+        bucket["quarters"] += 1
+    return {
+        year: {"value": round(bucket["value"], 2), "quarters": int(bucket["quarters"])}
+        for year, bucket in buckets.items()
+    }
+
+
 def aggregate_fcf_yearly(
     labels: list[str],
     values: list[float | None],

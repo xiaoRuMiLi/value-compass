@@ -162,5 +162,34 @@ class TestFcffFieldMapping(unittest.TestCase):
         self.assertEqual(income["004012001"], "INCOME_TAX")
 
 
+class TestFcffPeriodMetadata(unittest.TestCase):
+    def test_hk_flow_ttm_and_bridge_annual_are_labeled_separately(self) -> None:
+        """FCFF 的 OCF 是四季 TTM，桥接项是年报，期间必须分别标注且不重复「年报」。"""
+        from unittest import mock
+
+        from fundamental.services import analyze as svc
+        from fundamental.services import hk_financial_supplement as hk
+
+        docs = [
+            {"period": "2025", "doc_type": "q4_report", "title": "Q4", "path": "",
+             "text": "第四季的自由現金流為人民幣340 億元，反映經營活動所產生的現金淨額人民幣665 億元，"
+                     "部分被資本開支付款人民幣224 億元所抵銷。"},
+            {"period": "2025", "doc_type": "annual_report", "title": "FY", "path": "",
+             "text": "利息收入 16,909 16,004 財務成本 (15,130) (11,981)"},
+        ]
+        with mock.patch.object(hk, "_load_report_texts", return_value=docs):
+            comps = svc._resolve_fcf_components("00700.HK", [])
+        self.assertEqual(comps["flow_period"], "2025Q4")
+        self.assertEqual(comps["interest_period"], "2025 年报")
+
+        inputs = svc._fcff_inputs("00700.HK", [], [], comps)
+        periods = inputs["periods"]
+        self.assertEqual(periods["flow"], "2025Q4")
+        self.assertEqual(periods["interest"], "2025 年报")
+        self.assertIn("OCF/资本开支取 2025Q4 现金流", inputs["note"])
+        self.assertNotIn("年报 年报", inputs["note"])
+        self.assertIn("TTM", inputs["note"])
+
+
 if __name__ == "__main__":
     unittest.main()

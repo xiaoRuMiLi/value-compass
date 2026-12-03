@@ -221,10 +221,11 @@ def _fcf_components(
     （需报告期一致）；利息收入的抽取值只作披露与口径核对。
     仍缺的项按 0 处理并在 note 中说明，由前端计算器允许用户补填。
     """
-    result: dict[str, float | None] = {
+    result: dict[str, Any] = {
         "ocf": None, "capex": 0.0, "interest_income": 0.0,
         "interest_expense": 0.0, "interest_income_disclosed": None,
         "fcf": None, "note": None,
+        "flow_period": None, "interest_period": None,
     }
     yearly = [
         item for item in statement_items
@@ -305,6 +306,7 @@ def _fcf_components(
     note = _fcf_note(latest_date, ocf, capex, interest_income, interest_expense, missing, zero_disclosed)
     if extraction_notes:
         note += "；" + "；".join(extraction_notes)
+    annual_period = f"{str(latest_date)[:4]} 年报"
     result.update({
         "ocf": ocf,
         "capex": capex,
@@ -314,6 +316,8 @@ def _fcf_components(
         "fcf": None if ocf is None else (
             ocf - (capex or 0.0) - (interest_expense or 0.0)
         ),
+        "flow_period": annual_period,
+        "interest_period": annual_period,
         "note": note,
     })
     return result
@@ -389,6 +393,8 @@ def _resolve_fcf_components(
                 return {
                     "ocf": ocf, "capex": capex, "interest_income": inc,
                     "interest_expense": exp, "fcf": fcf, "note": note,
+                    "flow_period": parts.get("flow_period"),
+                    "interest_period": parts.get("interest_period"),
                 }
             # 拆分口径不可用时退到公司披露 FCF：明确标注 ocf 缺失，不伪造 capex/利息为 0。
             supplement = extract_fcf_ttm(symbol)
@@ -501,7 +507,7 @@ def _fcff_inputs(
         return [i for i in items if i.report_date == latest_date], latest_date
 
     balance, balance_date = latest_fy(StatementType.BALANCE)
-    income, _income_date = latest_fy(StatementType.INCOME)
+    income, income_date = latest_fy(StatementType.INCOME)
 
     def item_value(items: list[StatementItem], item_code: str) -> float | None:
         return next((i.item_value for i in items if i.item_code == item_code), None)
@@ -600,10 +606,21 @@ def _fcff_inputs(
     result["fair_value_discount"] = fv_disc
     result["equity_discount"] = eq_disc
     result["excess_cash_ratio"] = cash_ratio
+    flow_period = fcf_components.get("flow_period")
+    interest_period = fcf_components.get("interest_period")
+    balance_period = f"{str(balance_date)[:4]} 年报" if balance_date else None
+    revenue_period = f"{str(fy_reports[-1].report_date)[:4]} 年报" if fy_reports else (
+        f"{str(income_date)[:4]} 年报" if income_date else None
+    )
+    balance_label = (balance_period or "最新年报").replace(" ", "")
+    revenue_label = (revenue_period or "最新年报").replace(" ", "")
     note = (
-        f"FCFF 桥接取 {balance_date or '最新'} 年报资产负债表：有息负债、货币资金及存款理财、"
-        f"公允价值类金融资产、权益类投资、少数股东权益；超额现金按营业收入的 {cash_ratio:.0%} 留足经营周转，"
-        f"公允价值类按 {fv_disc:.0%}、权益类按 {eq_disc:.0%} 计入，存款与理财按面值全额加回"
+        f"OCF/资本开支取 {flow_period or '最新'} 现金流（港股为原文四季汇总 TTM，不是全年），"
+        f"实付利息取 {(interest_period or '最新年报').replace(' ', '')}；"
+        f"桥接科目取 {balance_label}资产负债表：有息负债、货币资金及存款理财、"
+        f"公允价值类金融资产、权益类投资、少数股东权益；超额现金按 {revenue_label}营业收入的 "
+        f"{cash_ratio:.0%} 留足经营周转，公允价值类按 {fv_disc:.0%}、权益类按 {eq_disc:.0%} 计入，"
+        "存款与理财按面值全额加回"
     )
     if market == Market.HK:
         note += "；港股现金含短期存款、不含受限制存款；金融资产含指定公允价值与非流动其他金融资产，权益类含联营/合营与投资物业"
@@ -616,6 +633,13 @@ def _fcff_inputs(
         note += "；经营现金流已回退库内年报口径（港股原文未披露季度自由现金流句式）"
     result["note"] = note
     result["extracted_sources"] = extracted_sources
+    # 取数期间元数据：现金流/利息/桥接项三者期间不同，供前端计算器与提示分别标注。
+    result["periods"] = {
+        "flow": flow_period,
+        "interest": interest_period,
+        "balance": balance_period,
+        "revenue": revenue_period,
+    }
     return result
 
 
@@ -946,11 +970,17 @@ def analyze_stock(
                     "interest_expense": fcf_components["interest_expense"],
                     "fcf": fcf_value,
                 }
+                # 取数期间作为元数据透传，供计算器/提示标注口径，避免 TTM 现金流与年报利息被误读成同一期。
+                vr.inputs["periods"] = {
+                    "flow": fcf_components.get("flow_period"),
+                    "interest": fcf_components.get("interest_period"),
+                }
                 vr.inputs["base_source"] = "derived" if fcf_components["ocf"] is not None else "direct"
             elif vr.method == "fcff":
                 vr.assumptions["param_source"] = "calibrated" if fcff_p else "default"
                 # wacc_note / risk_free 已由 evaluate_fcff 写入，此处不覆盖。
                 vr.assumptions["risk_free_source"] = "market_anchor"
+                vr.inputs["periods"] = dict(fcff_inputs.get("periods") or {})
         refined_integrity = integrity_mod.refine_integrity(integrity)
         flags = redflags_mod.check_red_flags(financials, refined_integrity)
         fraud = fraud_mod.score_fraud(symbol, financials)

@@ -103,9 +103,38 @@ class FcfExtractionTests(unittest.TestCase):
         self.assertAlmostEqual(result["capex_ttm_yi"], 224.0)
         self.assertAlmostEqual(result["interest_income_yi"], 169.09)
         self.assertAlmostEqual(result["interest_expense_yi"], 151.3)
+        self.assertEqual(result["flow_period"], "2025Q4")
+        self.assertEqual(result["interest_period"], "2025 年报")
+        self.assertIn("不是单一年度全年值", result["note"])
+        self.assertIn("2025年报损益表", result["note"])
         q = result["quarters"][0]
         self.assertAlmostEqual(q["media_yi"], 81.0)
         self.assertAlmostEqual(q["lease_yi"], 20.0)
+
+    def test_flow_period_covers_all_ttm_quarters_and_interest_uses_annual(self) -> None:
+        """多季度时区间标注首尾季度，利息仍单独标年报，不混成同一期间。"""
+        docs = [
+            _doc("2025", "q4_report",
+                 "第四季的自由現金流為人民幣340 億元，反映經營活動所產生的現金淨額人民幣665 億元，"
+                 "部分被資本開支付款人民幣224 億元所抵銷。"),
+            _doc("2026", "q1_report",
+                 "第一季的自由現金流為人民幣567 億元，反映經營活動所產生的現金淨額人民幣1014 億元，"
+                 "部分被資本開支付款人民幣370 億元所抵銷。"),
+            _doc("2026", "semi_report",
+                 "第二季，本集團錄得負自由現金流人民幣138 億元，反映經營活動所產生的現金淨額人民幣527 億元，"
+                 "部分被資本開支付款人民幣593 億元所抵銷。"),
+            _doc("2026", "q3_report",
+                 "第三季，本集團錄得負自由現金流人民幣691 億元，反映經營活動所產生的現金淨額人民幣26 億元，"
+                 "部分被資本開支付款人民幣651 億元所抵銷。"),
+            _doc("2025", "annual_report",
+                 "利息收入 16,909 16,004 財務成本 (15,130) (11,981)"),
+        ]
+        with mock.patch.object(hk, "_load_report_texts", return_value=docs):
+            result = hk.extract_cashflow_ttm("00700.HK")
+        self.assertTrue(result["available"])
+        self.assertEqual(result["flow_period"], "2025Q4—2026Q3")
+        self.assertEqual(result["interest_period"], "2025 年报")
+        self.assertAlmostEqual(result["ocf_ttm_yi"], 2232.0)
 
     def test_missing_ocf_is_none_not_zero(self) -> None:
         docs = [_doc("2025", "q4_report", "第四季的自由現金流為人民幣340 億元。")]
