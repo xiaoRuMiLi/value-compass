@@ -7,6 +7,8 @@ _overview / _score / _valuation / _masters / _valuation_params / _forensics
 
 from __future__ import annotations
 
+from ._adjusted_nav import estimate_revaluation_factors
+from ._asset_value import estimate_asset_discounts
 from ._balance_breakdown import generate_balance_breakdown_narrative
 from ._financial_trend import generate_financial_trend_narrative
 from ._statement_group_narrative import (
@@ -24,6 +26,8 @@ from ._valuation import generate_valuation_narrative
 from ._valuation_params import generate_valuation_params
 
 __all__ = [
+    "estimate_revaluation_factors",
+    "estimate_asset_discounts",
     "generate_balance_breakdown_narrative",
     "generate_income_breakdown_narrative",
     "generate_cashflow_breakdown_narrative",

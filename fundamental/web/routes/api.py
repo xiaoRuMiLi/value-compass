@@ -6,6 +6,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
+from fundamental.services.adjusted_nav import build_adjusted_nav
+from fundamental.services.asset_value import build_asset_value
 from fundamental.services.analyze import (
     analyze_stock,
     compare_stocks,
@@ -656,6 +658,22 @@ def get_compare_verdict(
         [s.strip() for s in symbols.split(",") if s.strip()],
         primary_method=method,
         refresh=refresh,
+    )
+
+
+@router.get("/compare/asset-value")
+def get_asset_value(symbols: str, refresh: bool = False) -> dict[str, Any]:
+    """格雷厄姆式资产法每股价值：代码取数与算钱，LLM 只定各资产计入系数。"""
+    return build_asset_value(
+        [s.strip() for s in symbols.split(",") if s.strip()], refresh=refresh
+    )
+
+
+@router.get("/compare/adjusted-nav")
+def get_adjusted_nav(symbols: str, refresh: bool = False) -> dict[str, Any]:
+    """Adjusted NAV：资产重估到公允价值，LLM 只定存货/固定资产代理系数。"""
+    return build_adjusted_nav(
+        [s.strip() for s in symbols.split(",") if s.strip()], refresh=refresh
     )
 
 

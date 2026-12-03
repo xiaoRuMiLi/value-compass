@@ -281,6 +281,35 @@
   color: #6b7280;
 }
 
+.cmp-asset-note {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #f9fafb;
+  font-size: 12px;
+  line-height: 1.8;
+  color: #374151;
+}
+
+.cmp-asset-line + .cmp-asset-line { margin-top: 3px; }
+
+.cmp-cap-title {
+  margin-top: 14px;
+  font-weight: 600;
+}
+
+.cmp-compare-details {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #6b7280;
+}
+.cmp-compare-details summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.cmp-compare-details .cmp-table { margin-top: 6px; }
+
 .cmp-rough-panel {
   margin: 16px 0;
   padding: 12px 14px;

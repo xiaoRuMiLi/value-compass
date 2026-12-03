@@ -15,6 +15,8 @@
     data: null,
     verdict: null,
     rough: null,
+    assetValue: null,
+    adjustedNav: null,
     metric: "roe",
     priceView: "absolute",
     charts: {},
@@ -59,7 +61,9 @@
       if (item.method !== state.method) return null;
       if (!sameSymbols(item.data, state.active)
         || !sameSymbols(item.verdict, state.active)
-        || !sameSymbols(item.rough, state.active)) return null;
+        || !sameSymbols(item.rough, state.active)
+        || !sameSymbols(item.assetValue, state.active)
+        || !sameSymbols(item.adjustedNav, state.active)) return null;
       return item;
     } catch (err) {
       return null;
@@ -74,6 +78,8 @@
         data: state.data,
         verdict: state.verdict,
         rough: state.rough,
+        assetValue: state.assetValue,
+        adjustedNav: state.adjustedNav,
       }));
     } catch (err) {
       // 容量超限时后端缓存仍可用，不影响主流程。
@@ -258,6 +264,8 @@
         state.data = cached.data;
         state.verdict = cached.verdict;
         state.rough = cached.rough;
+        state.assetValue = cached.assetValue;
+        state.adjustedNav = cached.adjustedNav;
         const stamp = localStamp(state.verdict);
         hint.textContent = "已使用本机缓存 · " + symbolsParam()
           + (stamp ? " · 结论 " + stamp : "")
@@ -277,19 +285,26 @@
     try {
       const bump = refresh ? "&_t=" + Date.now() : "";
       const regen = refresh ? "&refresh=true" : "";
-      const [data, verdict, rough] = await Promise.all([
+      const symQs = "symbols=" + encodeURIComponent(wanted.join(","));
+      const [data, verdict, rough, assetValue, adjustedNav] = await Promise.all([
         getJSON("/api/compare/peer-detail?" + qs + bump),
         getJSON("/api/compare/verdict?" + qs + regen),
         getJSON("/api/compare/rough-valuation?" + qs + regen),
+        getJSON("/api/compare/asset-value?" + symQs + regen),
+        getJSON("/api/compare/adjusted-nav?" + symQs + regen),
       ]);
       if (ticket !== state.seq) return false;  // 已有更新请求，丢弃过期响应
-      if (!sameSymbols(data, wanted) || !sameSymbols(verdict, wanted) || !sameSymbols(rough, wanted)) {
+      if (!sameSymbols(data, wanted) || !sameSymbols(verdict, wanted)
+        || !sameSymbols(rough, wanted) || !sameSymbols(assetValue, wanted)
+        || !sameSymbols(adjustedNav, wanted)) {
         hint.textContent = "标的组合未同步，请点「刷新全部资料」重试。";
         return false;
       }
       state.data = data;
       state.verdict = verdict;
       state.rough = rough;
+      state.assetValue = assetValue;
+      state.adjustedNav = adjustedNav;
       state.localCached = false;
       writeLocal();
       hint.textContent = data.available
@@ -436,8 +451,7 @@
     });
     document.getElementById("cmp-metric-note").textContent =
       metric === "fcf"
-        ? "自由现金流按年内已披露季度合计；FY 行只是第四季单季值，不再当全年。"
-          + "status=derived 表示代码推导而非公司直接披露，不足四季不是完整年度。"
+        ? "自由现金流为代码推导（OCF−CapEx），status=derived；非公司直接披露值。"
         : "比值型指标与金额型指标分开显示；金额单位统一为亿元。";
   }
 
@@ -461,7 +475,7 @@
       const cats = state.active.map(nameOf);
       premInst.setOption({
         animation: false,
-        title: { text: "买入溢价 / 安全边际（%）", left: 8, top: 4, textStyle: { fontSize: 13, fontWeight: 500 } },
+        title: { text: "资产法买入溢价 / 安全边际（%）", left: 8, top: 4, textStyle: { fontSize: 13, fontWeight: 500 } },
         tooltip: { trigger: "axis", valueFormatter: (v) => (v == null ? "-" : Number(v).toFixed(1) + "%") },
         grid: { left: 60, right: 20, top: 42, bottom: 34 },
         xAxis: { type: "category", data: cats },
@@ -470,7 +484,10 @@
           name: "溢价率", type: "bar", barWidth: 28,
           data: state.active.map((s) => {
             const p = (d.premium || {})[s] || {};
-            const v = p.premium == null ? null : Number(p.premium) * 100;
+            const asset = ((state.assetValue || {}).items || {})[s] || {};
+            const assetPrem = (asset.computed || {}).premium || {};
+            const raw = assetPrem.base != null ? assetPrem.base : p.premium;
+            const v = raw == null ? null : Number(raw) * 100;
             return {
               value: v == null ? null : Number(v.toFixed(1)),
               itemStyle: { color: v == null ? "#9ca3af" : (v > 0 ? "#A32D2D" : "#1D9E75") },
@@ -485,39 +502,120 @@
     renderMoat(d);
   }
 
+  const GRADE_LABEL = {
+    A: "A 财报披露公允价值", B: "B 代理重估", C: "C 保留账面",
+  };
+
   function renderPremiumTable(d) {
     const box = document.getElementById("cmp-premium-table");
     if (!box) return;
-    const methodLabel = METHOD_LABEL[d.primary_method] || d.primary_method || "-";
     const num = (v, digits) => (v == null || !isFinite(v) ? "-" : Number(v).toFixed(digits == null ? 2 : digits));
+    const navItems = ((state.adjustedNav || {}).items) || {};
+    const oldItems = ((state.assetValue || {}).items) || {};
     const rows = state.active.map((s) => {
-      const p = (d.premium || {})[s] || {};
-      const price = p.price == null ? null : Number(p.price);
-      const mid = p.fair_value_mid == null ? null : Number(p.fair_value_mid);
-      const gap = price != null && mid != null ? price - mid : null;
-      const prem = p.premium == null ? null : Number(p.premium);
-      const premColor = prem == null ? "#9ca3af" : (prem > 0 ? "#A32D2D" : "#1D9E75");
+      const x = navItems[s] || {};
+      const c = x.computed || {};
+      const ps = c.per_share || {};
+      const prem = c.premium || {};
+      const price = x.price == null ? null : Number(x.price);
+      const priceLocal = x.price_in_report_ccy == null ? price : Number(x.price_in_report_ccy);
+      const unit = x.quote_currency === "HKD" ? "港元" : "元";
+      const priceText = price == null ? "-" : num(price)
+        + (unit === "元" ? "" : " " + unit
+          + (priceLocal != null && Math.abs(priceLocal - price) > 0.01
+            ? "（≈" + num(priceLocal) + " 元）" : ""));
+      const base = ps.base == null ? null : Number(ps.base);
+      const gap = priceLocal != null && base != null ? priceLocal - base : null;
+      const rate = prem.base == null ? null : Number(prem.base);
+      const premColor = rate == null ? "#9ca3af" : (rate > 0 ? "#A32D2D" : "#1D9E75");
       return "<tr>" +
         "<td>" + esc(nameOf(s)) + "</td>" +
-        "<td>" + num(price) + "</td>" +
-        "<td>" + num(p.fair_value_low) + "</td>" +
-        "<td>" + num(mid) + "</td>" +
-        "<td>" + num(p.fair_value_high) + "</td>" +
+        "<td>" + priceText + "</td>" +
+        "<td>" + num(ps.low) + "</td>" +
+        "<td>" + num(base) + "</td>" +
+        "<td>" + num(ps.high) + "</td>" +
         "<td>" + num(gap) + "</td>" +
         '<td style="color:' + premColor + '">' +
-        (prem == null ? "-" : (prem > 0 ? "+" : "") + (prem * 100).toFixed(1) + "%") + "</td>" +
+        (rate == null ? "-" : (rate > 0 ? "+" : "") + (rate * 100).toFixed(1) + "%") + "</td>" +
         "</tr>";
     }).join("");
+
+    // 市值口径：各档每股价值 × 股本 = 该档对应市值；溢价统一相对中枢市值。
+    const yi = (v) => (v == null || !isFinite(v) ? "-" : (Number(v) / 1e8).toFixed(0));
+    const capRows = state.active.map((s) => {
+      const x = navItems[s] || {};
+      const cap = (x.computed || {}).market_cap || {};
+      const rate = cap.premium_rate_vs_base == null ? null : Number(cap.premium_rate_vs_base);
+      const color = rate == null ? "#9ca3af" : (rate > 0 ? "#A32D2D" : "#1D9E75");
+      const premium = cap.premium_vs_base == null ? "-" : yi(cap.premium_vs_base);
+      return "<tr>" +
+        "<td>" + esc(nameOf(s)) + "</td>" +
+        "<td>" + yi(cap.current) + "</td>" +
+        "<td>" + yi(cap.low) + "</td>" +
+        "<td>" + yi(cap.base) + "</td>" +
+        "<td>" + yi(cap.high) + "</td>" +
+        "<td style=\"color:" + color + "\">" + (cap.premium_vs_base == null ? "-" :
+          (cap.premium_vs_base > 0 ? "+" : "") + premium) + "</td>" +
+        '<td style="color:' + color + '">' +
+        (rate == null ? "-" : (rate > 0 ? "+" : "") + (rate * 100).toFixed(1) + "%") + "</td>" +
+        "</tr>";
+    }).join("");
+
+    const oldRows = state.active.map((s) => {
+      const old = oldItems[s] || {};
+      const ps = (old.computed || {}).per_share || {};
+      return "<tr><td>" + esc(nameOf(s)) + "</td><td>" + num(ps.base)
+        + "</td><td>" + num(((old.computed || {}).premium || {}).base == null
+          ? null : Number(((old.computed || {}).premium || {}).base) * 100, 1) + "%</td></tr>";
+    }).join("");
+
+    const details = state.active.map((s) => {
+      const x = navItems[s] || {};
+      const c = x.computed || {};
+      const lines = c.lines || [];
+      const bridge = c.bridge || {};
+      const bits = lines.map((l) => {
+        const delta = Number(l.change || 0) / 1e8;
+        const title = (l.source || "") + (l.quote ? "｜原文：" + l.quote : "");
+        return '<span title="' + esc(title) + '">' + esc(l.label) + " "
+          + (l.evidence || "C") + " " + num(Number(l.fair) / 1e8, 0) + "亿"
+          + (Math.abs(delta) >= 0.5 ? "（" + (delta > 0 ? "+" : "") + delta.toFixed(0) + "）" : "")
+          + "</span>";
+      });
+      return "<div class=\"cmp-asset-line\"><b>" + esc(nameOf(s)) + "</b> "
+        + bits.join(" · ")
+        + " <span class=\"muted\">（重估增值 "
+        + num(Number(bridge.revaluation_uplift || 0) / 1e8, 0) + " 亿 · 递延税 "
+        + num(Number(bridge.deferred_tax || 0) / 1e8, 0) + " 亿 · 税率 "
+        + num(Number(c.tax_rate == null ? 0.25 : c.tax_rate) * 100, 0) + "%）</span></div>";
+    }).join("");
+
     box.innerHTML =
-      '<h3 class="cmp-subtitle">每股内在价值与溢价明细</h3>' +
+      '<h3 class="cmp-subtitle">每股资产价值与溢价明细 <span class="muted">Adjusted NAV（公允价值口径）</span></h3>' +
       '<table class="cmp-table"><thead><tr>' +
-      "<th>公司</th><th>现价（元）</th><th>内在价值下限</th><th>内在价值中枢</th>" +
-      "<th>内在价值上限</th><th>每股溢价（元）</th><th>溢价率</th>" +
+      "<th>公司</th><th>现价（元）</th><th>价值下限</th><th>价值中枢</th>" +
+      "<th>价值上限</th><th>每股溢价（元）</th><th>溢价率</th>" +
       "</tr></thead><tbody>" + rows + "</tbody></table>" +
-      '<p class="cmp-formula">口径：采用「' + esc(methodLabel) + "」的内在价值区间，" +
-      "中枢 =（下限 + 上限）/ 2；每股溢价 = 现价 − 中枢，溢价率 = 现价 / 中枢 − 1。" +
-      "正为买贵、负为安全边际。此表仅按市盈率分位，不含现金调整；" +
-      "「除开现金实际花了多少钱」的毛估估见下方。</p>";
+      '<h4 class="cmp-subtitle cmp-cap-title">对应市值与市值溢价（亿元）</h4>' +
+      '<table class="cmp-table"><thead><tr>' +
+      "<th>公司</th><th>当前市值</th><th>下限对应市值</th><th>中枢对应市值</th>" +
+      "<th>上限对应市值</th><th>市值溢价（当前−中枢）</th><th>市值溢价率</th>" +
+      "</tr></thead><tbody>" + capRows + "</tbody></table>" +
+      '<div class="cmp-asset-note"><b>逐项重估依据（悬停看原文，A/B/C 为证据等级）</b>' + details + "</div>" +
+      '<details class="cmp-compare-details"><summary>对照：账面分类折价法（格雷厄姆式）</summary>' +
+      '<table class="cmp-table"><thead><tr><th>公司</th><th>每股价值</th><th>溢价率</th></tr></thead><tbody>'
+      + oldRows + "</tbody></table></details>" +
+      '<p class="cmp-formula">口径：Adjusted NAV =（现金 + 公允价值金融资产 + 联营合营公允价值 + 存货可变现净值' +
+      " + 固定资产重置值 + 其他资产账面 − 重估增值递延税 − 总负债 − 少数股东权益）/ 总股本。" +
+      "<b>A</b> = 财报直接披露公允价值（可上可下，披露口径窄于账面时不静默下调）；" +
+      "<b>B</b> = 代理重估（存货 = 账面 ×（1 + 毛利率 × LLM 变现系数），固定资产 = 账面 × LLM 重置系数）；" +
+      "<b>C</b> = 保留账面未重估（投资物业成本模式、其他资产残差）。" +
+      "重估增值按税率计提递延税负债；账面已按公允价值计量的金融资产不重复上调、不重复计税。" +
+      "市值口径：各档对应市值 = 该档每股价值 × 总股本；市值溢价 = 当前市值 − 中枢对应市值，" +
+      "溢价率与每股溢价率一致。港股现价与市值均先按汇率折算为财报币种（人民币）。" +
+      "保守/乐观档只反映代理系数敏感性，不是概率区间。" +
+      "<b>这不是 DCF 内在价值</b>，不为品牌、渠道和盈利能力付钱：高 ROE 轻资产公司市价显著高于资产值属正常。" +
+      "上方口径选择只影响估值图与结论解读，本表固定按 Adjusted NAV。</p>";
   }
 
   function renderRough() {

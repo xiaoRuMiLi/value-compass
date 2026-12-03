@@ -92,6 +92,33 @@ max = 0.05
 max_chars = 2200
 max_snippets = 6
 
+# 格雷厄姆式资产法（对比页每股资产价值）：计入系数 1.0=按账面全额计入，0.8=八折。
+# 现金固定 1.0；default = 无 LLM / 模板回退取值，min/max = LLM 定参边界（代码钳制）。
+[valuation.asset_value]
+listed_equity = 0.85
+associates_jv = 0.65
+inventory = 0.70
+fixed_assets = 0.70
+other_assets = 0.45
+listed_equity_min = 0.30
+listed_equity_max = 1.00
+associates_jv_min = 0.30
+associates_jv_max = 1.00
+inventory_min = 0.30
+inventory_max = 1.00
+fixed_assets_min = 0.30
+fixed_assets_max = 1.00
+other_assets_min = 0.10
+other_assets_max = 1.00
+# 保守/乐观档相对基准计入系数的绝对偏移（百分点）；只反映折价假设敏感性。
+scenario_band = 0.10
+
+# Adjusted NAV（公允价值口径）：重估增值按此税率计提递延税负债。
+# 0.25 = 中国一般企业所得税率；港股/开曼主体可自行调整，代码会显式输出所用税率。
+[valuation.adjusted_nav]
+tax_rate = 0.25
+scenario_band = 0.10
+
 # 财报原文非标准口径抽取：字段注册表在 services/financial_extract.py（代码白名单），
 # 这里只控制上下文预算。抽取结果按真实报告期落库，标准口径优先、缺项才回退。
 [financial_extract]
