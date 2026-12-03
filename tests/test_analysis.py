@@ -19,7 +19,8 @@ from fundamental.models import (
     DividendRecord, FinancialReport, KlineBar, ReportType, StatementItem, StatementType,
 )
 from fundamental.services.analyze import (
-    _cashflow_quality_note, _cashflow_wc_changes, _fcf_components, _working_capital_changes,
+    _annual_dps, _cashflow_quality_note, _cashflow_wc_changes, _fcf_components,
+    _working_capital_changes,
 )
 
 
@@ -83,6 +84,44 @@ class TestReturn(unittest.TestCase):
         self.assertAlmostEqual(result.price_return, 0.1)
         self.assertAlmostEqual(result.dividend_return, 0.1)
         self.assertAlmostEqual(result.total_return, 0.2, places=5)
+
+
+class TestAnnualDps(unittest.TestCase):
+    def test_latest_complete_fiscal_year_sums_interim_and_final(self):
+        # 与美的实际库内顺序一致：最近一条是 2026 年中期 0.5 元，不能只取这一条。
+        dividends = [
+            DividendRecord(plan_notice_date="2026-08-29", ex_date="2026-11-30", cash_per_share=0.5),
+            DividendRecord(plan_notice_date="2026-03-31", ex_date="2026-06-29", cash_per_share=3.8),
+            DividendRecord(plan_notice_date="2025-08-30", ex_date="2025-11-18", cash_per_share=0.5),
+            DividendRecord(plan_notice_date="2025-03-29", ex_date="2025-06-12", cash_per_share=3.5),
+        ]
+        dps, detail = _annual_dps(dividends)
+        self.assertEqual(dps, 4.3)
+        self.assertEqual(detail["fiscal_year"], 2025)
+        self.assertEqual(
+            [row["cash_per_share"] for row in detail["components"]], [0.5, 3.8]
+        )
+        self.assertNotIn("回退", detail["note"])
+
+    def test_fallback_when_no_final_dividend(self):
+        dividends = [
+            DividendRecord(plan_notice_date="2026-08-29", cash_per_share=0.5),
+            DividendRecord(plan_notice_date="2025-08-30", cash_per_share=0.4),
+        ]
+        dps, detail = _annual_dps(dividends)
+        self.assertEqual(dps, 0.5)
+        self.assertEqual(detail["fiscal_year"], 2026)
+        self.assertIn("回退", detail["note"])
+
+    def test_ignores_missing_and_non_cny(self):
+        dividends = [
+            DividendRecord(plan_notice_date="2026-03-31", cash_per_share=None),
+            DividendRecord(plan_notice_date="2026-03-31", cash_per_share=9.0, currency="HKD"),
+            DividendRecord(plan_notice_date="2026-08-29", cash_per_share=0.5),
+        ]
+        dps, detail = _annual_dps(dividends)
+        self.assertEqual(dps, 0.5)
+        self.assertEqual(detail["components"][0]["cash_per_share"], 0.5)
 
 
 class TestValuation(unittest.TestCase):

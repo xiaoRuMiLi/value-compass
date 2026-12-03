@@ -49,7 +49,8 @@ _GAP = 0.02  # discount - growth 的最小间距
 #     LLM 折现率受「Rf + 最低风险溢价」下限约束，旧缓存需重算。
 # v10：桥接三参数（公允价值折价/权益折价/最低现金比例）改由 LLM 按资产质量定参，
 #      并新增财报原文资产构成摘要输入，旧缓存需重算。
-_VALUATION_PARAMS_VERSION = 10
+# v11：A股 DDM 的 D0 从「最近单次分红」修正为「最近完整财年股息合计」，旧缓存需重算。
+_VALUATION_PARAMS_VERSION = 11
 
 _METHOD_LABELS = {
     "ddm": "股利折现",

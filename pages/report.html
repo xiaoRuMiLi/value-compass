@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass</title>
-  <link rel="stylesheet" href="/static/css/base.css?v=20261203c">
-  <link rel="stylesheet" href="/static/css/report.css?v=20261203c">
-  <script src="/static/js/api.js?v=20261203c"></script>
+  <link rel="stylesheet" href="/static/css/base.css?v=20261203e">
+  <link rel="stylesheet" href="/static/css/report.css?v=20261203e">
+  <script src="/static/js/api.js?v=20261203e"></script>
   <script src="/static/js/common.js"></script>
-  <script src="/static/js/nav.js?v=20261203c" defer></script>
+  <script src="/static/js/nav.js?v=20261203e" defer></script>
 </head>
 <body>
   <main>
@@ -47,13 +47,11 @@
     </section>
 
     <section class="panel">
-      <h2>财务摘要</h2>
-      <table id="financials">
-        <thead>
-          <tr><th>报告期</th><th>营收（亿）</th><th>归母净利（亿）</th><th>ROE（%）</th></tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+      <h2>个股基本信息 <span class="fx-section-extra" id="profileAsOf"></span></h2>
+      <div id="stockProfile" class="profile-grid">
+        <div class="profile-loading">正在加载个股基本信息…</div>
+      </div>
+      <p id="profileNotes" class="profile-notes"></p>
     </section>
   </main>
 
@@ -69,8 +67,8 @@
   </div>
 
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/valuation-meta.js?v=20261203c"></script>
-  <script src="/static/js/valuation-calculator.js?v=20261203c"></script>
-  <script src="/static/js/report.js?v=20261203c"></script>
+  <script src="/static/js/valuation-meta.js?v=20261203e"></script>
+  <script src="/static/js/valuation-calculator.js?v=20261203e"></script>
+  <script src="/static/js/report.js?v=20261203e"></script>
 </body>
 </html>

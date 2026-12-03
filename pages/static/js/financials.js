@@ -113,6 +113,71 @@
     return v.toFixed(digits) + (unit === "%" ? "%" : "");
   }
 
+  // 把报告期标签映射到上年同期标签。财务页出现的格式：
+  // 2024Q3 / 2024年报 / 2024年 / 2024-09-30 / 2024，全部按"同一报告期去年"匹配。
+  function priorYearLabel(label) {
+    const text = String(label == null ? "" : label).trim();
+    let match = text.match(/^(\d{4})(Q[1-4])$/i);
+    if (match) return String(Number(match[1]) - 1) + match[2].toUpperCase();
+    // 主要指标/三大报表的年报标签是「2024年报」，弹窗与 FCF 是「2024年」。
+    match = text.match(/^(\d{4})(\s*)(年报|年度|年)$/);
+    if (match) return String(Number(match[1]) - 1) + match[2] + match[3];
+    match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (match) {
+      return String(Number(match[1]) - 1) + "-" +
+        match[2].padStart(2, "0") + "-" + match[3].padStart(2, "0");
+    }
+    match = text.match(/^(\d{4})$/);
+    if (match) return String(Number(match[1]) - 1);
+    return null;
+  }
+
+  // 同比口径：(本期 - 上年同期) / |上年同期|。分母用绝对值，保证负值区间
+  // "亏损收窄"显示为正增长；跨零和基数为 0 时不强行算百分比，改用文字说明。
+  function yoyChange(labels, values, index) {
+    if (!Array.isArray(labels) || !Array.isArray(values) || index == null) return null;
+    const priorLabel = priorYearLabel(labels[index]);
+    if (!priorLabel) return null;
+    const priorIndex = labels.indexOf(priorLabel);
+    if (priorIndex < 0) return null;
+    const current = values[index];
+    const prior = values[priorIndex];
+    if (current == null || current === "-" || prior == null || prior === "-") return null;
+    const cur = Number(current);
+    const base = Number(prior);
+    if (!isFinite(cur) || !isFinite(base) || base === 0) return null;
+    if (base < 0 && cur > 0) return { kind: "sign", text: "由负转正" };
+    if (base > 0 && cur < 0) return { kind: "sign", text: "由正转负" };
+    const pct = (cur - base) / Math.abs(base) * 100;
+    return {
+      kind: "pct",
+      value: pct,
+      text: (pct > 0 ? "+" : "") + pct.toFixed(2) + "%",
+    };
+  }
+
+  // tooltip 内嵌的同比文字。涨用红、跌用绿，跨零用中性强调色。
+  function yoyHtml(labels, values, index) {
+    const item = yoyChange(labels, values, index);
+    if (!item) return "";
+    let color = "#64748b";
+    if (item.kind === "pct") {
+      color = item.value > 0 ? "#dc2626" : (item.value < 0 ? "#16a34a" : "#64748b");
+    } else {
+      color = item.text === "由负转正" ? "#dc2626" : "#16a34a";
+    }
+    return '<span style="color:' + color + '">同比 ' + esc(item.text) + "</span>";
+  }
+
+  // 服务端已算好的同比（如资产负债表 totals）直接在 tooltip 展示。
+  function yoyValueHtml(value) {
+    if (value == null || !isFinite(Number(value))) return "";
+    const pct = Number(value);
+    const color = pct > 0 ? "#dc2626" : (pct < 0 ? "#16a34a" : "#64748b");
+    return '<span style="color:' + color + '">同比 ' +
+      (pct > 0 ? "+" : "") + pct.toFixed(2) + "%</span>";
+  }
+
   // 默认展示全部历史区间。此前默认只显示最近 24 期，导致早期股价（如美的
   // 2013 年上市以来）在图上被缩放隐藏，用户反馈看不到 2023 年以前的走势。
   // 保留滑块/滚轮，用户仍可自行缩放到近期细节。
@@ -167,8 +232,10 @@
       }
       const value = scaled(bars[index], barScale);
       if (value != null) {
+        const yoy = yoyHtml(labels, bars, index); // 用原始值算，不受 scale 影响
         lines.push('<div style="border-left:3px solid #3b82f6;padding-left:6px;margin-top:4px">' +
-          esc(label) + " " + esc(barName) + " " + value.toFixed(2) + " " + esc(barUnit) + "</div>");
+          esc(label) + " " + esc(barName) + " " + value.toFixed(2) + " " + esc(barUnit) +
+          (yoy ? "　" + yoy : "") + "</div>");
       }
       if (hintFn) {
         const hint = hintFn(label);
@@ -526,13 +593,17 @@
   function renderInvestPie(data) {
     investPieChart = ensureChart("investPie", investPieChart);
     const parts = (data.investment_classes || []).filter((c) => c.latest != null);
+    const yoyByName = {};
+    parts.forEach((c) => { yoyByName[c.name] = c.yoy; });
     const pieData = parts.map((c) => ({ name: c.name, value: Math.round(yi(c.latest)) }));
     investPieChart.setOption({
       animation: false,
       tooltip: {
         trigger: "item",
         formatter: function (p) {
-          return esc(p.name) + "<br>" + p.value + " 亿元（" + p.percent + "%）";
+          const yoy = yoyValueHtml(yoyByName[p.name]);
+          return esc(p.name) + "<br>" + p.value + " 亿元（" + p.percent + "%）" +
+            (yoy ? "<br>" + yoy : "");
         },
       },
       legend: { type: "scroll", bottom: 0, textStyle: { color: "#94a3b8", fontSize: 10 } },
@@ -570,6 +641,10 @@
           const row = rows.find((r) => r.name === p.name);
           let text = esc(p.name) + "<br>" + p.value + " 亿元";
           if (row && row.latest_date) text += "<br>报告期：" + esc(fmtPeriod(row.latest_date));
+          if (row) {
+            const yoy = yoyValueHtml(row.yoy);
+            if (yoy) text += "<br>" + yoy;
+          }
           if (row && totalLiab && totalLiab.latest &&
               (row.name === "流动负债合计" || row.name === "非流动负债合计")) {
             text += "<br>占总负债：" + (row.latest / totalLiab.latest * 100).toFixed(1) + "%";
@@ -814,15 +889,25 @@
         formatter: function (params) {
           const arr = Array.isArray(params) ? params : [params];
           if (!arr.length) return "";
-          const i = arr[0].dataIndex;
+          // dataIndex 在 dataZoom 下会错位，按 x 轴标签反查展示序列下标
+          let i = labels.indexOf(arr[0].axisValue);
+          if (i < 0) i = arr[0].dataIndex;
+          if (i < 0 || !labels[i]) return "";
+          const rawBySeries = {
+            "自由现金流": fcfVals,
+            "经营现金流": ocfVals,
+            "期末股价": priceVals,
+          };
           const lines = ['<div style="font-weight:600;margin-bottom:4px">' + esc(labels[i]) + "</div>"];
           arr.forEach(function (p) {
             if (p.value == null || p.value === "-") return;
             const isPrice = p.seriesName === "期末股价";
             const color = p.seriesName === "自由现金流" ? "#3b82f6" :
               (p.seriesName === "经营现金流" ? "#f59e0b" : "#10b981");
+            const yoy = yoyHtml(labels, rawBySeries[p.seriesName], i);
             lines.push('<div><span style="color:' + color + '">' + (isPrice ? "●" : "■") + "</span> " +
-              esc(p.seriesName) + " " + p.value + (isPrice ? " " + ccy : " 亿元") + "</div>");
+              esc(p.seriesName) + " " + p.value + (isPrice ? " " + ccy : " 亿元") +
+              (yoy ? "　" + yoy : "") + "</div>");
           });
           if (yearly && quarterCounts[i]) {
             const n = quarterCounts[i];
@@ -1021,6 +1106,8 @@
       const v = roundYi(s.values[i]);
       return v == null ? "-" : v;
     }));
+    // 同比按展示窗口的标签查找上年同期；不能用过滤后的 dataIndex 直接取原序列。
+    const rawSeries = lines.map((s) => indices.map((i) => s.values[i]));
     // 点击回调需要「展示标签 → 原始序列下标 → 指标键」的映射（indices 已过滤空期）
     detailContext = {
       labels: labels,
@@ -1081,12 +1168,13 @@
           } else {
             out.push('<div style="color:#94a3b8">该报告期无对应行情</div>');
           }
-          lines.forEach(function (s) {
+          lines.forEach(function (s, seriesIndex) {
             const original = indices[index];
             const v = roundYi(s.values[original]);
             if (v == null) return;
+            const yoy = yoyHtml(labels, rawSeries[seriesIndex], index);
             out.push('<div><span style="color:' + s.color + '">■</span> ' + esc(s.name) +
-              " " + v.toFixed(2) + " 亿元</div>");
+              " " + v.toFixed(2) + " 亿元" + (yoy ? "　" + yoy : "") + "</div>");
             const quarters = isYear && s.item ? s.item.yearly_quarters : null;
             const n = quarters && quarters[original];
             if (n != null) {
@@ -1621,11 +1709,19 @@
         trigger: "axis", axisPointer: { type: "cross" },
         formatter: function (params) {
           const arr = Array.isArray(params) ? params : [params];
-          const out = ['<div style="font-weight:600;margin-bottom:4px">' + esc(arr[0].axisValue) + "</div>"];
+          if (!arr.length) return "";
+          let index = labels.indexOf(arr[0].axisValue);
+          if (index < 0) index = arr[0].dataIndex;
+          if (index < 0 || !labels[index]) return "";
+          const out = ['<div style="font-weight:600;margin-bottom:4px">' + esc(labels[index]) + "</div>"];
           arr.forEach(function (p) {
             if (p.value === "-" || p.value == null) return;
-            out.push('<div><span style="color:' + p.color + '">■</span> ' +
-              esc(p.seriesName) + " " + Number(p.value).toLocaleString() + " 亿元</div>");
+            const src = series.find((s) => s.name === p.seriesName);
+            const yoy = src ? yoyHtml(labels, src.values, index) : "";
+            out.push('<div><span style="color:' + p.color + '">' +
+              (p.seriesType === "line" ? "●" : "■") + "</span> " +
+              esc(p.seriesName) + " " + Number(p.value).toLocaleString() + " 亿元" +
+              (yoy ? "　" + yoy : "") + "</div>");
           });
           return out.join("");
         },

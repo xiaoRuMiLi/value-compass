@@ -158,8 +158,74 @@ def _load_statement_items(conn: Any, stock_id: int) -> list[StatementItem]:
     ]
 
 
-def _latest_dividend(dividends: list[DividendRecord]) -> float | None:
-    return next((item.cash_per_share for item in dividends if item.cash_per_share), None)
+def _dividend_period(item: DividendRecord) -> tuple[int | None, bool]:
+    """推断分红所属财年，并标记是否为末期（年度）分红。
+
+    A 股惯例：1–7 月公告/除权多为上一财年末期分红，8–12 月多为当年中期分红。
+    优先用 plan_notice_date；缺失时依次回退 ex_date / record_date / pay_date。
+    """
+    raw = item.plan_notice_date or item.ex_date or item.record_date or item.pay_date
+    if not raw:
+        return None, False
+    raw = str(raw).strip()
+    if len(raw) < 4:
+        return None, False
+    try:
+        year = int(raw[:4])
+        month = int(raw[5:7]) if len(raw) >= 7 and raw[4:5] in ("-", "/") else 12
+    except (ValueError, IndexError):
+        return None, False
+    if month <= 7:
+        return year - 1, True
+    return year, False
+
+
+def _annual_dps(dividends: list[DividendRecord]) -> tuple[float | None, dict[str, Any] | None]:
+    """为 Gordon 模型选定 D0：最近完整财年的每股现金分红合计（中期 + 末期）。
+
+    国际惯例（Damodaran / CFA）要求 DDM 的 D0 为最近完整财年的每股股息总额，
+    不能取最近一次中期分红。按财年归集后，优先选已识别到末期分红的财年。
+    """
+    buckets: dict[int, list[dict[str, Any]]] = {}
+    final_years: set[int] = set()
+    for item in dividends:
+        if not item.cash_per_share:
+            continue
+        currency = str(item.currency or "").upper()
+        if currency not in ("", "CNY", "RMB"):
+            continue
+        fiscal_year, is_final = _dividend_period(item)
+        if fiscal_year is None:
+            continue
+        buckets.setdefault(fiscal_year, []).append(
+            {
+                "plan_notice_date": item.plan_notice_date,
+                "ex_date": item.ex_date,
+                "cash_per_share": round(float(item.cash_per_share), 4),
+            }
+        )
+        if is_final:
+            final_years.add(fiscal_year)
+    if not buckets:
+        return None, None
+
+    complete_years = [year for year in buckets if year in final_years]
+    fiscal_year = max(complete_years) if complete_years else max(buckets)
+    components = sorted(
+        buckets[fiscal_year],
+        key=lambda row: row["plan_notice_date"] or row["ex_date"] or "",
+    )
+    dps = round(sum(row["cash_per_share"] for row in components), 4)
+    detail: dict[str, Any] = {
+        "basis": "A股：取最近完整财年现金分红合计（中期+末期）作为 DDM 的 D0",
+        "fiscal_year": fiscal_year,
+        "dps": dps,
+        "components": components,
+        "note": "不再取最近单次中期分红；Gordon 模型的 D0 应为最近完整财年每股股息总额。",
+    }
+    if not complete_years:
+        detail["note"] += " 未识别到末期分红记录，回退到最近有记录的财年。"
+    return dps, detail
 
 
 def _as_float(value: Any, default: float) -> float:
@@ -187,7 +253,7 @@ def _resolve_dps(
 
     - 港股：股东回报口径 = 每股现金分红 + 每股回购注销，均换算成 CNY。
       东财港股分红接口只覆盖 A 股，需走专门的港股 provider；回购注销从年报原文抽。
-    - A 股：沿用最近一次 cash_per_share（人民币）。
+    - A 股：取最近完整财年的现金分红合计（中期+末期）作为 DDM 的 D0，避免把单次中期分红误当年股息。
     """
     code, market = parse_symbol(symbol)
     if market == Market.HK:
@@ -204,7 +270,7 @@ def _resolve_dps(
             return detail.get("total_per_share_cny"), detail
         except Exception:  # noqa: BLE001
             return None, None
-    return _latest_dividend(dividends), None
+    return _annual_dps(dividends)
 
 
 def _fcf_components(
@@ -828,9 +894,9 @@ def analyze_stock(
         pe_ttm = valuations[-1].pe_ttm if valuations else None
 
         dividend_yield = None
-        latest_dps, dps_detail = _resolve_dps(symbol, dividends, shares)
-        if latest_dps and price:
-            dividend_yield = latest_dps / price * 100
+        annual_dps, dps_detail = _resolve_dps(symbol, dividends, shares)
+        if annual_dps and price:
+            dividend_yield = annual_dps / price * 100
 
         score = (
             financial_mod.score_financial(
@@ -889,7 +955,7 @@ def analyze_stock(
             evaluate_relative(valuations, eps, price),
             evaluate_graham(eps, bps, price),
             evaluate_ddm(
-                latest_dps,
+                annual_dps,
                 price,
                 growth=_as_float(ddm_p.get("growth"), 0.05),
                 discount=_as_float(ddm_p.get("discount"), 0.08),

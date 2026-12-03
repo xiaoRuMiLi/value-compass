@@ -547,17 +547,66 @@
     applyOverlay();
   }
 
-  function renderFinancials(financials) {
-    const tbody = document.querySelector("#financials tbody");
-    for (const item of financials.slice(0, 12)) {
-      const row = document.createElement("tr");
-      [
-        item.report_date,
-        (item.revenue / 1e8).toFixed(2),
-        (item.net_profit / 1e8).toFixed(2),
-        item.roe == null ? "-" : item.roe.toFixed(2),
-      ].forEach((text) => row.appendChild(el("td", null, text)));
-      tbody.appendChild(row);
+  // 个股基本信息：按值的量级选用友好单位，保留原值在 title 里可核对。
+  function profileDisplay(item) {
+    if (item.value == null) return { text: "—", raw: "—" };
+    // 「是/否」这类文本值直接原样显示，不走数值格式化（否则 Number("是")=NaN）。
+    if (typeof item.value !== "number" && String(item.value).trim() !== "" && isNaN(Number(item.value))) {
+      return { text: String(item.value), raw: String(item.value) };
+    }
+    const v = Number(item.value);
+    const u = item.unit || "";
+    let text;
+    if (u === "股") {
+      text = v >= 1e8 ? `${(v / 1e8).toFixed(2)} 亿股` : `${(v / 1e4).toFixed(2)} 万股`;
+    } else if (u === "元" || u === "港元") {
+      text = v >= 1e8 ? `${(v / 1e8).toFixed(2)} 亿${u}` : `${v.toFixed(2)} ${u}`;
+    } else if (u === "万元" && v >= 1e4) {
+      text = `${(v / 1e4).toFixed(2)} 亿元`;
+    } else if (u === "港元" && v >= 1e8) {
+      text = `${(v / 1e8).toFixed(2)} 亿港元`;
+    } else if (u === "%" || u === "倍") {
+      text = `${v.toFixed(2)} ${u}`;
+    } else {
+      text = `${v.toFixed(2)} ${u}`;
+    }
+    return { text, raw: `${v} ${u}` };
+  }
+
+  function renderStockProfile(data) {
+    const host = document.getElementById("stockProfile");
+    host.innerHTML = "";
+    if (!data || !data.fields) {
+      host.appendChild(el("div", "profile-loading", "个股基本信息暂不可用"));
+      return;
+    }
+    const order = [
+      "total_shares", "market_cap", "pb", "pe_ttm", "eps",
+      "float_shares", "float_market_cap", "free_float_shares", "free_float_cap",
+      "ps", "dividend_yield", "is_registration_system", "vie_structure",
+      "roe", "turnover_rate", "amount",
+    ];
+    for (const key of order) {
+      const item = data.fields[key];
+      if (!item) continue;
+      const d = profileDisplay(item);
+      const card = el("div", "profile-card" + (item.value == null ? " profile-card-empty" : ""));
+      card.appendChild(el("div", "profile-label", item.label));
+      const value = el("div", "profile-value", d.text);
+      value.title = d.raw;
+      card.appendChild(value);
+      card.appendChild(el("div", "profile-source", item.source || "—"));
+      host.appendChild(card);
+    }
+    const asOf = document.getElementById("profileAsOf");
+    if (asOf) {
+      const ccy = data.currency === "HKD" ? "港元" : "人民币";
+      asOf.textContent = data.as_of ? `数据时间 ${data.as_of} · ${ccy}` : "";
+    }
+    const notes = document.getElementById("profileNotes");
+    if (notes) {
+      notes.textContent = (data.notes || []).join(" ");
+      notes.style.display = notes.textContent ? "" : "none";
     }
   }
 
@@ -1025,10 +1074,9 @@
   }
 
   async function render() {
-    const [analysis, kline, financials, valHistory] = await Promise.all([
+    const [analysis, kline, valHistory] = await Promise.all([
       getJSON(`/api/stock/${symbol}/analysis`),
       getJSON(`/api/stock/${symbol}/kline`),
-      getJSON(`/api/stock/${symbol}/financials`),
       getJSON(`/api/stock/${symbol}/valuation-history`),
     ]);
     renderScore(analysis.score);
@@ -1039,8 +1087,12 @@
     renderReview(analysis.review, analysis.moat, analysis.cycle, analysis.fraud, analysis.delisting);
     valuationHistory = valHistory;
     renderKline(kline);
-    renderFinancials(financials);
   }
+
+  // 个股基本信息走实时行情，单独异步加载，避免拖慢页面其它版块。
+  getJSON(`/api/stock/${symbol}/profile-snapshot`)
+    .then(renderStockProfile)
+    .catch(() => renderStockProfile(null));
 
   loadNarrative();
   loadScoreNarrative();

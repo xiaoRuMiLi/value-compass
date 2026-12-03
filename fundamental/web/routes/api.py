@@ -39,6 +39,7 @@ from fundamental.services.narrative import (
     generate_valuation_params,
 )
 from fundamental.services.stock_directory import build_stock_directory
+from fundamental.services.stock_profile import build_stock_profile
 from fundamental.services.valuation_history import build_valuation_history
 from fundamental.storage import db, repository
 from fundamental.utils.symbols import parse_symbol
@@ -87,6 +88,12 @@ def get_overview(symbol: str) -> dict[str, Any]:
         }
     finally:
         conn.close()
+
+
+@router.get("/stock/{symbol}/profile-snapshot")
+def get_profile_snapshot(symbol: str, refresh: bool = True) -> dict[str, Any]:
+    """个股基本信息：实时行情 + 库内财报聚合，字段带来源与数据时点。"""
+    return build_stock_profile(symbol, refresh=refresh)
 
 
 @router.get("/stock/{symbol}/financials")
