@@ -187,11 +187,13 @@ def _cross_checks_cn(metrics: dict[str, dict[str, Any]], code: str = "") -> list
     wly_yoy = _number(metrics, "yoy_wly_2026h1")
     ind_yoy = _number(metrics, "listed_revenue_yoy_2026h1")
     if wly_yoy is not None and ind_yoy is not None:
+        ind_item = metrics.get("listed_revenue_yoy_2026h1") or {}
+        ind_source = ind_item.get("source") or "样本口径见指标卡"
         checks.append(_check(
             "CC003", "公司增速 vs 上市酒企整体：口径并列",
             f"领先 {wly_yoy - ind_yoy:.2f}pct",
             f"五粮液 2026H1 营收同比 {wly_yoy:+.2f}%（公司半年报），"
-            f"20 家上市酒企整体 {ind_yoy:+.2f}%（Wind 汇总）。"
+            f"上市酒企整体 {ind_yoy:+.2f}%（{ind_source}）。"
             "两者均为营业总收入口径但样本不同；五粮液高增长含 2025H1 收入确认调整后的低基数，"
             "不可外推为常态增速。",
             "warning",
@@ -210,15 +212,23 @@ def _cross_checks_cn(metrics: dict[str, dict[str, Any]], code: str = "") -> list
             "三个指标口径不同（实物量/收入/利润），只并列展示周期方向，不互相推导。",
         ))
 
-    # C5：集中度 —— TOP5 营收占比与净利占比并列（净利占比写在 caliber，不编数值）
+    # C5：集中度 —— TOP5 营收占比与净利占比并列（口径与样本以指标来源为准，不写死样本数）
     top5 = _number(metrics, "top5_share_2026h1")
     if top5:
+        top5_item = metrics.get("top5_share_2026h1") or {}
+        top5_source = top5_item.get("source") or "样本口径见指标卡"
+        top5_prev = _number(metrics, "top5_share_2025")
+        top5_profit = _number(metrics, "top5_profit_share_2026h1")
+        detail = f"2026H1 TOP5 营收占比 {top5:.2f}%"
+        if top5_prev is not None:
+            detail += f"（2025 年 {top5_prev:.2f}%）"
+        if top5_profit is not None:
+            detail += f"，同期 TOP5 净利占比 {top5_profit:.2f}%"
+        detail += f"；口径：{top5_source}。"
         checks.append(_check(
             "CC005", "行业集中：TOP5 营收占比",
             f"{top5:.2f}%",
-            f"2026H1 TOP5 营收占 20 家上市酒企 {top5:.2f}%（2025 年 79.29%），"
-            "同期净利占比 90.5%（Wind 汇总，仅作文字并列，未单列为数值指标）。"
-            "集中度上升发生在行业收缩期，不代表个体公司确定性提升。",
+            detail + "集中度上升发生在行业收缩期，不代表个体公司确定性提升。",
         ))
     return checks
 
@@ -508,7 +518,8 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
             "收入占比/毛利占比现算（与年报披露口径核对一致）。"
             "年报不披露分产品线经营利润/净利润，不可把毛利占比当作净利润占比。"
             + ("五粮液等 A 股：非酒类收入=营业总收入−酒类收入（代码反推），毛利率未披露留空；"
-               "2023 年为英文年报，占比分母为酒类口径，跨年以收入绝对值为准。"
+               "2023 年为英文年报，产品线为境外披露口径；收入占比分母统一为年报营业总收入，"
+               "跨年比较以收入绝对值为准。"
                "⚠ 五粮液 2025 年调整部分业务收入确认核算并追溯更正 2025Q1-Q3，"
                "2025 收入/产品线金额与 2024 不可直接同比；2026H1 高增长含低基数，不可外推。"
                if market in ("SH", "SZ")
