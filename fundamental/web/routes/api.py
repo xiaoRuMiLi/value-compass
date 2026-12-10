@@ -879,3 +879,49 @@ def post_business_tree(symbol: str, force: bool = False) -> dict[str, Any]:
     from fundamental.services.business_tree import breakdown
 
     return breakdown(symbol, force=force)
+
+
+# ---------------- 股东研究 ----------------
+
+@router.get("/stock/{symbol}/shareholder-research")
+def get_shareholder_research(
+    symbol: str, start: str | None = None, end: str | None = None
+) -> dict[str, Any]:
+    """股东研究面板：十大股东 / 股东户数 / 北向 / 基金 / 分红 / 回购注销 / TSR / 融资额。"""
+    from fundamental.services.shareholder_research import build_shareholder_research
+
+    try:
+        return build_shareholder_research(symbol, start=start, end=end)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/stock/{symbol}/shareholder-research/tsr")
+def post_tsr_range(symbol: str, start: str, end: str) -> dict[str, Any]:
+    """按指定区间计算分红复投 TSR（区间段任意选择）。"""
+    from fundamental.services.shareholder_research import (
+        build_shareholder_research, compute_tsr,
+    )
+
+    data = build_shareholder_research(symbol, start=start, end=end)
+    return {"symbol": symbol, "range": {"start": start, "end": end}, "tsr": data["tsr"]}
+
+
+@router.get("/stock/{symbol}/shareholder-narrative")
+def get_shareholder_narrative(symbol: str) -> dict[str, Any]:
+    """股东回报 LLM 叙述：只读缓存，不触发模型调用（首屏快）。"""
+    from fundamental.services.shareholder_narrative import load_cached
+
+    cached = load_cached(symbol)
+    if cached is None:
+        return {"symbol": symbol, "available": False, "content": None,
+                "note": "尚未生成叙述，点击「生成股东回报叙述」按钮。", "from_cache": False}
+    return cached
+
+
+@router.post("/stock/{symbol}/shareholder-narrative")
+def post_shareholder_narrative(symbol: str, force: bool = False) -> dict[str, Any]:
+    """触发 LLM 叙述（融资额/累计回报/未来承诺/回报率情景）；指纹未变复用缓存。"""
+    from fundamental.services.shareholder_narrative import narrative
+
+    return narrative(symbol, force=force)

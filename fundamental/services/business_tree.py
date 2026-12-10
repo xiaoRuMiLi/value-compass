@@ -25,7 +25,7 @@ from fundamental.services.research_dashboard import build_research_dashboard
 from fundamental.utils import paths
 from fundamental.utils.prompts import load_prompt
 
-_VERSION = 1
+_VERSION = 2  # v2：分部单位改为按 segment_profile 动态标注（此前写死「百万元」，会误导模型换算）
 _MAX_TOKENS = 7000  # 业务树节点多、字段长，给足输出预算，避免 JSON 截断
 
 _TOPIC_LABELS = {
@@ -128,19 +128,36 @@ def build_context(dashboard: dict[str, Any]) -> tuple[str, dict[str, dict[str, A
 
     # 3) 分部历史（年报分部报告原文表格，无独立编号，作为拆分骨架的硬数据）
     seg = dashboard.get("segment_history") or []
+    profile = dashboard.get("segment_profile") or {}
     years = sorted({r["period"] for r in seg})
     if years:
+        # 单位必须取自 segment_profile，不能写死：A 股年报有「元/千元/万元」多种口径，
+        # 写错单位会让模型按错误量级换算（曾导致千元被当成百万元）。
+        unit = profile.get("revenue_unit") or "百万元"
+        scale = profile.get("scale_to_yi") or 100.0
         lines.append("")
         lines.append("【产品线分部历史（年报「分部报告」原文表格解析）】")
-        lines.append("字段: 收入(百万元)/收入占比%/毛利率%/毛利占比%(利润贡献近似口径)")
+        lines.append(
+            f"字段: 收入({unit})/收入占比%/毛利率%/毛利占比%(利润贡献近似口径)。"
+            f"原始单位为{unit}，1 {unit} = {1 / scale:.8g} 亿元；"
+            "下方已同时给出亿元值，直接引用即可，不要自行换算单位。"
+        )
         for y in years:
             parts = []
             for r in seg:
                 if r["period"] != y or r["segment"] == "total_revenue":
                     continue
                 name = r["segment"].replace("_revenue", "")
+                revenue = r.get("revenue")
+                if isinstance(revenue, (int, float)):
+                    # 原始数字不带「万/亿」中文数量级：叠加单位后会出现「万千元」这种
+                    # 歧义写法，模型曾据此把 27,232,432 千元误读成「2723.2 万元」。
+                    raw = f"{revenue:,.0f}"
+                    yi = f"（={revenue / scale:.2f}亿元）"
+                else:
+                    raw, yi = "-", ""
                 parts.append(
-                    f"{name}: 收入{_num(r.get('revenue'))} 占比{r.get('revenue_share')}% "
+                    f"{name}: 收入{raw}{unit}{yi} 占比{r.get('revenue_share')}% "
                     f"毛利率{r.get('gross_margin')}% 毛利占比{r.get('gross_share')}%"
                 )
             lines.append(f"- {y}年 " + "；".join(parts))
@@ -259,7 +276,15 @@ def breakdown(symbol: str, *, force: bool = False) -> dict[str, Any]:
             ChatMessage(
                 "user",
                 f"公司：{symbol}\n\n【给定数据】\n{context}\n\n"
-                "请严格按 JSON 格式输出业务树拆解；evidence 只能使用上面出现的引用编号。",
+                "请严格按 JSON 格式输出业务树拆解；evidence 只能使用上面出现的引用编号。\n"
+                "硬性要求：\n"
+                "1. 数值只能来自【给定数据】。给定数据没有的指标（尤其是未披露的毛利率、"
+                "分部净利润、分品类收入）一律不要写，也不要估算或用「约」含糊带过；"
+                "若确实需要提及，只能说「未披露」。\n"
+                "2. 单位直接沿用给定数据标注的单位，不要自行换算；分部历史已附亿元值，"
+                "引用亿元值即可。\n"
+                "3. revenue_share 必须写明期次与分母口径，例如「65.71%（2025，营业收入构成）」；"
+                "不要把分部收入除以营业总收入这类跨口径比值当作收入占比。",
             ),
         ]
         try:

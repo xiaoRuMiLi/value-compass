@@ -113,6 +113,106 @@
     // 渠道规模
     dealers_wly: "五粮液经销商数", dealers_nongxiang: "五粮浓香经销商数",
     dealers_total: "经销商合计", stores: "专卖店数量",
+    // 美的集团（000333）：行业 / 生意模式 / 竞争 / 政策技术
+    appliance_retail_2025: "国内家电零售规模（2025）", appliance_retail_yoy_2025: "国内家电零售同比（2025）", appliance_retail_2026h1: "国内家电零售规模（2026H1）",
+    appliance_retail_yoy_2026h1: "国内家电零售同比（2026H1）", appliance_retail_forecast_2026: "国内家电零售规模预测（2026E）", appliance_retail_forecast_yoy_2026: "零售规模预测同比（2026E）",
+    ac_retail_2025: "空调零售额（2025）", ac_retail_yoy_2025: "空调零售额同比（2025）", ac_retail_2026h1: "空调零售额（2026H1）",
+    ac_retail_yoy_2026h1: "空调零售额同比（2026H1）", fridge_retail_2025: "冰箱零售额（2025）", fridge_retail_yoy_2025: "冰箱零售额同比（2025）",
+    fridge_retail_2026h1: "冰箱零售额（2026H1）", fridge_retail_yoy_2026h1: "冰箱零售额同比（2026H1）", washer_retail_2025: "洗衣机零售额（2025）",
+    washer_retail_yoy_2025: "洗衣机零售额同比（2025）", washer_retail_2026h1: "洗衣机零售额（2026H1）", washer_retail_yoy_2026h1: "洗衣机零售额同比（2026H1）",
+    kitchen_big_retail_2025: "厨卫大电零售额（2025）", kitchen_big_retail_yoy_2025: "厨卫大电零售额同比（2025）", kitchen_big_retail_2026h1: "厨卫大电零售额（2026H1）",
+    kitchen_big_retail_yoy_2026h1: "厨卫大电零售额同比（2026H1）", small_kitchen_retail_2025: "厨房小家电零售额（2025）", small_kitchen_retail_yoy_2025: "厨房小家电零售额同比（2025）",
+    small_kitchen_retail_2026h1: "厨房小家电零售额（2026H1）", small_kitchen_retail_yoy_2026h1: "厨房小家电零售额同比（2026H1）", clean_appliance_retail_2025: "清洁电器零售额（2025）",
+    clean_appliance_retail_2026h1: "清洁电器零售额（2026H1）", clean_appliance_retail_yoy_2026h1: "清洁电器零售额同比（2026H1）", appliance_export_usd_2025: "家电出口额（2025，美元）",
+    appliance_export_usd_yoy_2025: "家电出口同比（2025，美元）", appliance_export_cny_2026h1: "家电出口额（2026H1，人民币）", appliance_export_cny_yoy_2026h1: "家电出口同比（2026H1，人民币）",
+    industry_export_usd_2025: "行业出口总额（2025，协会口径）", robot_sales_2025: "工业机器人销量（2025）", robot_sales_yoy_2025: "工业机器人销量同比（2025）",
+    robot_sales_2026h1: "工业机器人销量（2026H1）", robot_sales_yoy_2026h1: "工业机器人销量同比（2026H1）", central_ac_market_2025: "中央空调总规模（2025）",
+    central_ac_market_yoy_2025: "中央空调总规模同比（2025）", central_ac_domestic_2025: "中央空调内销规模（2025）", central_ac_domestic_yoy_2025: "中央空调内销同比（2025）",
+    central_ac_market_2026h1: "中央空调总规模（2026H1）", central_ac_market_yoy_2026h1: "中央空调总规模同比（2026H1）", central_ac_domestic_2026h1: "中央空调内销规模（2026H1）",
+    central_ac_domestic_yoy_2026h1: "中央空调内销同比（2026H1）", elevator_output_2025: "电梯产量（2025）", elevator_output_yoy_2025: "电梯产量同比（2025）",
+    elevator_output_2026h1: "电梯产量（2026H1）", elevator_output_yoy_2026h1: "电梯产量同比（2026H1）", revenue_total_2025: "营业总收入（2025）",
+    revenue_total_yoy_2025: "营业总收入同比（2025）", revenue_total_yoy_2026h1: "营业总收入同比（2026H1）", net_profit_yoy_2025: "归母净利同比（2025）",
+    net_profit_deducted_2025: "扣非归母净利润（2025）", net_profit_deducted_yoy_2025: "扣非归母净利同比（2025）", net_profit_deducted_2026h1: "扣非归母净利润（2026H1）",
+    net_profit_deducted_yoy_2026h1: "扣非归母净利同比（2026H1）", net_profit_deducted_2026q3: "扣非归母净利润（2026Q3单季）", net_profit_deducted_yoy_2026q3: "扣非归母净利同比（2026Q3单季）",
+    revenue_2026q3: "营业收入（2026Q3单季）", revenue_2026_9m: "营业收入（2026前三季度）", revenue_yoy_2026_9m: "营业收入同比（2026前三季度）",
+    net_profit_2026_9m: "归母净利润（2026前三季度）", net_profit_yoy_2026_9m: "归母净利同比（2026前三季度）", net_profit_deducted_2026_9m: "扣非归母净利润（2026前三季度）",
+    net_profit_deducted_yoy_2026_9m: "扣非归母净利同比（2026前三季度）", ocf_2026h1: "经营现金流净额（2026H1）", ocf_yoy_2026h1: "经营现金流同比（2026H1）",
+    ocf_2026_9m: "经营现金流净额（2026前三季度）", ocf_yoy_2026_9m: "经营现金流同比（2026前三季度）", revenue_domestic_2025: "国内收入（2025）",
+    revenue_overseas_2025: "海外收入（2025）", revenue_overseas_share_2025: "海外收入占比（2025）", revenue_overseas_yoy_2025: "海外收入同比（2025）",
+    revenue_online_2025: "线上收入（2025）", revenue_online_share_2025: "线上收入占比（2025）", ecommerce_share_of_domestic_2025: "电商占智能家居内销收入比（2025）",
+    sinking_market_retail_2025: "下沉市场零售规模（2025）", smart_home_revenue_2026h1: "智能家居收入（2026H1）", smart_home_yoy_2026h1: "智能家居收入同比（2026H1）",
+    building_tech_revenue_2026h1: "楼宇科技收入（2026H1）", building_tech_yoy_2026h1: "楼宇科技收入同比（2026H1）", robotics_revenue_2026h1: "机器人与自动化收入（2026H1）",
+    robotics_yoy_2026h1: "机器人与自动化收入同比（2026H1）", industrial_tech_revenue_2026h1: "工业技术收入（2026H1）", industrial_tech_yoy_2026h1: "工业技术收入同比（2026H1）",
+    other_business_revenue_2026h1: "其他业务收入（2026H1）", other_business_yoy_2026h1: "其他业务收入同比（2026H1）", rd_expense_2025: "研发费用（2025）",
+    rd_expense_yoy_2025: "研发费用同比（2025）", rd_staff_2025: "研发人员数（2025）", rd_staff_share_2025: "研发人员占比（2025）",
+    rd_spend_2026h1: "研发投入（2026H1）", rd_spend_2021_2025: "研发投入合计（2021-2025）", rd_staff_2026h1: "研发人员数（2026H1）",
+    rd_centers: "研发中心数", manufacturing_bases: "主要制造基地数", subsidiaries: "全球子公司数",
+    patent_applications_total: "全球专利申请量（累计）", patent_invention_maintained: "发明专利授权维持量", patent_granted_2026h1: "新增授权专利（2026H1）",
+    patent_granted_overseas_2026h1: "新增海外授权专利（2026H1）", staff_total_2025: "员工总数（2025）", staff_overseas_2026h1: "海外员工数（2026H1）",
+    top5_customer_revenue_2025: "前五大客户销售额（2025）", top5_customer_share_2025: "前五大客户占比（2025）", dividend_per_10sh_2025: "每10股派息（2025，含税）",
+    cash_dividend_total_2025: "现金分红总额（2025，含回购）", cash_dividend_payout_2025: "现金分红占利润分配比例（2025）", smart_devices_connected: "联网智能家电数",
+    smart_users_connected: "接入智能用户数", fortune_global_500_rank_2026: "《财富》世界500强排名", forbes_global_2000_rank_2026: "福布斯全球2000强排名",
+    brand_finance_rank_2026: "Brand Finance 全球品牌价值排名", revenue_2026h1_midea: "美的营收（2026H1）", revenue_2026h1_haier: "海尔智家营收（2026H1）",
+    revenue_2026h1_gree: "格力电器营收（2026H1）", revenue_2026h1_hisense: "海信家电营收（2026H1）", revenue_2026h1_meiling: "长虹美菱营收（2026H1）",
+    revenue_2026h1_tcl: "TCL智家营收（2026H1）", revenue_yoy_2026h1_midea: "美的营收同比（2026H1）", revenue_yoy_2026h1_haier: "海尔智家营收同比（2026H1）",
+    revenue_yoy_2026h1_gree: "格力电器营收同比（2026H1）", revenue_yoy_2026h1_hisense: "海信家电营收同比（2026H1）", net_profit_2026h1_midea: "美的归母净利（2026H1）",
+    net_profit_2026h1_haier: "海尔智家归母净利（2026H1）", net_profit_2026h1_gree: "格力电器归母净利（2026H1）", net_profit_yoy_2026h1_midea: "美的归母净利同比（2026H1）",
+    net_profit_yoy_2026h1_haier: "海尔智家归母净利同比（2026H1）", net_profit_yoy_2026h1_gree: "格力电器归母净利同比（2026H1）", gross_margin_2026h1_midea: "美的毛利率（2026H1）",
+    gross_margin_2026h1_haier: "海尔智家毛利率（2026H1）", gross_margin_2026h1_gree: "格力电器毛利率（2026H1）", revenue_2025_midea: "美的营收（2025）",
+    revenue_2025_haier: "海尔智家营收（2025）", revenue_2025_gree: "格力电器营收（2025）", revenue_yoy_2025_midea: "美的营收同比（2025）",
+    revenue_yoy_2025_haier: "海尔智家营收同比（2025）", revenue_yoy_2025_gree: "格力电器营收同比（2025）", revenue_yoy_2026_9m_midea: "美的营收同比（2026前三季度）",
+    revenue_yoy_2026_9m_haier: "海尔智家营收同比（2026前三季度）", revenue_yoy_2026_9m_gree: "格力电器营收同比（2026前三季度）", net_profit_yoy_2026_9m_midea: "美的归母净利同比（2026前三季度）",
+    net_profit_yoy_2026_9m_haier: "海尔智家归母净利同比（2026前三季度）", net_profit_yoy_2026_9m_gree: "格力电器归母净利同比（2026前三季度）", central_ac_share_2025: "中央空调国内份额（2025）",
+    central_ac_share_2026h1: "中央空调国内份额（2026H1）", vrf_share_2025: "商用多联机国内份额（2025）", vrf_share_2026h1: "商用多联机国内份额（2026H1）",
+    centrifugal_share_2025: "离心机组国内份额（2025）", centrifugal_share_2026h1: "离心机组国内份额（2026H1）", kuka_cn_share_2025: "库卡国内销量份额（2025）",
+    kuka_heavy_share_2025: "库卡300kg以上份额（2025）", foreign_share_central_ac_2025: "中央空调外资品牌占比（2025）", foreign_share_central_ac_2026h1: "中央空调外资品牌占比（2026H1）",
+    central_ac_vendors_over_10pct_2025: "中央空调份额超10%厂商数（2025）", central_ac_vendors_over_10pct_2026h1: "中央空调份额超10%厂商数（2026H1）", tradein_sales_2025: "以旧换新带动销售额（2025）",
+    tradein_beneficiaries_2025: "以旧换新惠及人次（2025）", tradein_appliance_units_2025: "家电以旧换新数量（2025）", tradein_appliance_retail_2025: "家电零售额（2025，规上口径）",
+    tradein_first_class_energy_share_2025: "一级能效产品占比（2025以旧换新）", tradein_sales_2026h1: "以旧换新带动销售额（2026H1）", tradein_beneficiaries_2026h1: "以旧换新惠及人次（2026H1）",
+    tradein_appliance_units_2026h1: "家电以旧换新数量（2026H1）", tradein_digital_units_2026h1: "数码智能产品购新数量（2026H1）", tradein_bond_batch3_2026: "第三批超长期特别国债资金（2026）",
+    rd_staff_share_nonproduction_2026h1: "研发人员占非生产人员比（2026H1）", standards_participated_2026h1: "参与制修订技术标准（2026H1）", national_science_awards: "国家科技奖（累计）",
+    provincial_science_awards: "省部级科技奖（累计）", design_awards_2026h1: "工业设计奖项（2026H1）", fridge_energy_std_2026: "新版冰箱能效国标实施月",
+    fridge_first_class_energy_penetration_2026m5: "一级能效冰箱销量渗透率（2026年5月）",
+    // 美的集团（000333）：Q3 单季口径（与五粮液累计口径键名区分）
+    net_profit_2026q3_single: "归母净利润（2026Q3单季）", net_profit_yoy_2026q3_single: "归母净利同比（2026Q3单季）", revenue_yoy_2026q3_single: "营业收入同比（2026Q3单季）",
+    // 美的集团（000333）：2026 三季报营运资本/汇兑明细 + 2025 年报三年序列与分季度
+    building_tech_revenue_2026_9m: "楼宇科技收入（2026前三季度）", building_tech_yoy_2026_9m: "楼宇科技收入同比（2026前三季度）", robotics_revenue_2026_9m: "机器人与自动化收入（2026前三季度）",
+    robotics_yoy_2026_9m: "机器人与自动化收入同比（2026前三季度）", industrial_tech_revenue_2026_9m: "工业技术收入（2026前三季度）", industrial_tech_yoy_2026_9m: "工业技术收入同比（2026前三季度）",
+    accounts_receivable_2026q3: "应收账款（2026Q3末）", accounts_receivable_2025: "应收账款（2025末）", inventory_2026q3: "存货（2026Q3末）",
+    inventory_2025: "存货（2025末）", contract_liabilities_2026q3: "合同负债（2026Q3末）", contract_liabilities_2025: "合同负债（2025末）",
+    accounts_payable_2026q3: "应付账款（2026Q3末）", accounts_payable_2025: "应付账款（2025末）", notes_payable_2026q3: "应付票据（2026Q3末）",
+    notes_payable_2025: "应付票据（2025末）", cash_and_equivalents_2026q3: "货币资金（2026Q3末）", cash_and_equivalents_2025: "货币资金（2025末）",
+    prepayments_2026q3: "预付款项（2026Q3末）", prepayments_2025: "预付款项（2025末）", contract_assets_2026q3: "合同资产（2026Q3末）",
+    contract_assets_2025: "合同资产（2025末）", receivables_financing_2026q3: "应收款项融资（2026Q3末）", receivables_financing_2025: "应收款项融资（2025末）",
+    finance_cost_2026_9m: "财务费用/收入（2026前三季度）", finance_cost_2025_9m: "财务费用/收入（2025前三季度）", investment_income_2026_9m: "投资收益（2026前三季度）",
+    investment_income_2025_9m: "投资收益（2025前三季度）", fair_value_gain_2026_9m: "公允价值变动收益（2026前三季度）", fair_value_gain_2025_9m: "公允价值变动收益（2025前三季度）",
+    derivative_gain_2026_9m: "衍生/交易性金融资产损益（2026前三季度）", derivative_gain_2026q3: "衍生/交易性金融资产损益（2026Q3单季）", nonrecurring_gain_2026_9m: "非经常性损益合计（2026前三季度）",
+    nonrecurring_gain_2026q3: "非经常性损益合计（2026Q3单季）", total_assets_2026q3: "总资产（2026Q3末）", equity_parent_2026q3: "归母净资产（2026Q3末）",
+    eps_basic_2026_9m: "基本每股收益（2026前三季度）", eps_basic_yoy_2026_9m: "基本每股收益同比（2026前三季度）", eps_basic_2026q3: "基本每股收益（2026Q3单季）",
+    roe_weighted_2026_9m: "加权平均ROE（2026前三季度）", roe_weighted_2026q3: "加权平均ROE（2026Q3单季）", icf_2026_9m: "投资活动现金流净额（2026前三季度）",
+    icf_2025_9m: "投资活动现金流净额（2025前三季度）", financing_cf_2026_9m: "筹资活动现金流净额（2026前三季度）", financing_cf_2025_9m: "筹资活动现金流净额（2025前三季度）",
+    net_cash_increase_2026_9m: "现金及等价物净增加额（2026前三季度）", net_cash_increase_2025_9m: "现金及等价物净增加额（2025前三季度）", shareholder_count_2026q3: "普通股股东总数（2026Q3末）",
+    top1_shareholder_share_2026q3: "第一大股东持股比例（2026Q3末）", buyback_account_share_2026q3: "回购专户持股比例（2026Q3末）", revenue_2025: "营业收入（2025，利润表口径）",
+    revenue_2024: "营业收入（2024，利润表口径）", revenue_2023: "营业收入（2023，利润表口径）", revenue_yoy_2025: "营业收入同比（2025）",
+    net_profit_2024: "归母净利润（2024）", net_profit_2023: "归母净利润（2023）", net_profit_deducted_2024: "扣非归母净利润（2024）",
+    net_profit_deducted_2023: "扣非归母净利润（2023）", ocf_2025: "经营现金流净额（2025）", ocf_2024: "经营现金流净额（2024）",
+    ocf_2023: "经营现金流净额（2023）", ocf_yoy_2025: "经营现金流同比（2025）", eps_basic_2025: "基本每股收益（2025）",
+    eps_basic_2024: "基本每股收益（2024）", eps_basic_2023: "基本每股收益（2023）", eps_diluted_2025: "稀释每股收益（2025）",
+    roe_weighted_2025: "加权平均ROE（2025）", roe_weighted_2024: "加权平均ROE（2024）", roe_weighted_2023: "加权平均ROE（2023）",
+    total_assets_2025: "总资产（2025末）", total_assets_2024: "总资产（2024末）", total_assets_2023: "总资产（2023末）",
+    equity_parent_2025: "归母净资产（2025末）", equity_parent_2024: "归母净资产（2024末）", equity_parent_2023: "归母净资产（2023末）",
+    revenue_2025q1: "营业收入（2025Q1单季）", revenue_2025q2: "营业收入（2025Q2单季）", revenue_2025q3: "营业收入（2025Q3单季）",
+    revenue_2025q4: "营业收入（2025Q4单季）", net_profit_2025q1: "归母净利润（2025Q1单季）", net_profit_2025q2: "归母净利润（2025Q2单季）",
+    net_profit_2025q3: "归母净利润（2025Q3单季）", net_profit_2025q4: "归母净利润（2025Q4单季）", net_profit_deducted_2025q3: "扣非归母净利润（2025Q3单季）",
+    net_profit_deducted_2025q4: "扣非归母净利润（2025Q4单季）", ocf_2025q3: "经营现金流净额（2025Q3单季）", ocf_2025q4: "经营现金流净额（2025Q4单季）",
+    nonrecurring_gain_2025: "非经常性损益合计（2025）", nonrecurring_gain_2024: "非经常性损益合计（2024）", derivative_gain_2025: "衍生/交易性金融资产损益（2025）",
+    derivative_gain_2024: "衍生/交易性金融资产损益（2024）", rd_intensity_2025: "研发费用占营业收入比（2025）", rd_intensity_2024: "研发费用占营业收入比（2024）",
+    rd_expense_2024: "研发费用（2024）", rd_staff_2024: "研发人员数（2024）", top1_customer_revenue_2025: "第一大客户销售额（2025）",
+    top1_customer_share_2025: "第一大客户占比（2025）", top5_supplier_amount_2025: "前五名供应商采购额（2025）", top5_supplier_share_2025: "前五名供应商采购占比（2025）",
+    // 美的集团（000333）：利润表「其他业务收入」科目口径（与主营分类「其他业务」同名不同义，见 DC006）
+    revenue_2026h1: "营业收入（2026H1，利润表口径）", main_business_revenue_2026h1: "主营业务收入（2026H1）", main_business_revenue_2025h1: "主营业务收入（2025H1）",
+    other_business_income_2026h1: "其他业务收入（2026H1，利润表科目）", other_business_income_2025h1: "其他业务收入（2025H1，利润表科目）", material_sales_revenue_2026h1: "材料销售收入（2026H1）",
+    material_sales_revenue_2025h1: "材料销售收入（2025H1）",
   };
   const DIM_LABELS = {
     business_model: "生意模式", product_mix: "产品与产品线", ecosystem: "生态与入口",
@@ -199,6 +299,8 @@
     order: ["vas", "marketing", "fintech", "other"], labels: {},
   };
   function segOrder() { return _profile?.order?.length ? _profile.order : SEG_DEFAULT.order; }
+  // 分部金额「→亿元」系数由后端按单位给出（元/千元/百万元），不再写死百万元。
+  function segScale() { return _profile?.scale_to_yi || 100; }
   function segLabel(seg) { return _profile?.labels?.[seg] || SEG_LABELS[seg] || seg; }
   function segColor(seg) {
     const i = segOrder().indexOf(seg);
@@ -336,9 +438,9 @@
         lineStyle: { width: 1, color: segSoftColor(seg) },
         itemStyle: { color: segSoftColor(seg) },
         data: years.map((y) => byYear[y] ?? null),
-        markLine: breakMarkLine(),
       };
     });
+    withBreakMark(series);
     segChart(chartId).setOption({
       animation: false,
       tooltip: {
@@ -351,13 +453,13 @@
           });
           const brk = (_profile?.arch_breaks || []).find((b) => b.period === year);
           if (brk) lines.push(`<br/><span style="color:#b45309;font-size:11px">⚠ ${esc(brk.note)}</span>`);
-          return lines.join("<br/>");
+          return lines.join("<br/>") + coverageNote(year);
         },
       },
       legend: { data: series.map((s) => s.name), top: 0 },
-      grid: { left: 50, right: 20, top: 40, bottom: 36 },
+      grid: { left: 50, right: 20, top: legendTop(series.map((s) => s.name)), bottom: 36 },
       xAxis: { type: "category", data: years.map((y) => `FY${y}`), boundaryGap: false },
-      yAxis: { type: "value", name: "%", min: 0, max: 100, interval: 20 },
+      yAxis: { type: "value", min: 0, max: 100, interval: 20 },
       series,
     }, true);
   }
@@ -374,6 +476,33 @@
     };
   }
 
+  // 断点竖线只挂在第一条序列上：每条序列都挂会重复绘制，「口径断点」标签会叠成重影。
+  function withBreakMark(series) {
+    series.forEach((s, i) => { s.markLine = i === 0 ? breakMarkLine() : undefined; });
+    return series;
+  }
+
+  // 图例行数估算：图例换行后要同步抬高 grid.top，否则第二行会压住绘图区与右轴刻度。
+  function legendTop(names) {
+    const px = names.reduce((a, n) => a + n.length * 13 + 34, 0);
+    const rows = Math.max(1, Math.ceil(px / 980));
+    return 40 + (rows - 1) * 20;
+  }
+
+  // 分部覆盖率提示：当年已披露分部占比合计 <100% 说明年报未拆分全部收入，
+  // >100% 说明含分部间交易未抵消。缺这条提示读者会把分部线误当完整收入拆分。
+  function coverageNote(year) {
+    const cov = _profile?.coverage_by_year?.[year];
+    if (cov == null) return "";
+    if (cov < 99.5) {
+      return `<br/><span style="color:#b45309;font-size:11px">⚠ 当年已披露分部合计仅 ${cov.toFixed(1)}%，其余 ${(100 - cov).toFixed(1)}% 年报未按此维度拆分，分部线不代表完整收入</span>`;
+    }
+    if (cov > 100.5) {
+      return `<br/><span style="color:#64748b;font-size:11px">注：分部收入含分部间交易未抵消，占比合计 ${cov.toFixed(1)}%</span>`;
+    }
+    return "";
+  }
+
   function renderSegGrowth() {
     const years = [...new Set(_segmentRows.map((r) => r.period))].sort();
     const series = segOrder().map((seg) => {
@@ -381,10 +510,9 @@
       const byYear = Object.fromEntries(points.map((p) => [p.period, p]));
       return {
         name: segLabel(seg), type: "line", showSymbol: true, symbolSize: 5,
-        data: years.map((y) => byYear[y] ? byYear[y].revenue / 100 : null), // 百万元→亿元
+        data: years.map((y) => byYear[y] ? byYear[y].revenue / segScale() : null), // 按单位换算为亿元
         connectNulls: false,
         lineStyle: { color: segColor(seg), width: 2 }, itemStyle: { color: segColor(seg) },
-        markLine: breakMarkLine(),
       };
     });
 
@@ -392,7 +520,7 @@
     const totalPoints = _segmentRows.filter((r) => r.segment === "total_revenue" && r.revenue != null);
     const hasTotal = _profile?.has_total_line && totalPoints.length;
     if (hasTotal) {
-      const byYear = Object.fromEntries(totalPoints.map((p) => [p.period, p.revenue / 100]));
+      const byYear = Object.fromEntries(totalPoints.map((p) => [p.period, p.revenue / segScale()]));
       series.push({
         name: "合并收入（可比）", type: "line", showSymbol: true, symbolSize: 4,
         data: years.map((y) => byYear[y] ?? null), connectNulls: false,
@@ -400,6 +528,8 @@
         yAxisIndex: 1, z: 1,
       });
     }
+    withBreakMark(series);
+    const legendNames = series.map((s) => s.name);
 
     segChart("seg-growth-chart").setOption({
       animation: false,
@@ -420,16 +550,17 @@
           });
           const brk = (_profile?.arch_breaks || []).find((b) => b.period === year);
           if (brk) lines.push(`<br/><span style="color:#b45309;font-size:11px">⚠ ${esc(brk.note)}</span>`);
-          return lines.join("<br/>") + archNote;
+          return lines.join("<br/>") + archNote + coverageNote(year);
         },
       },
-      legend: { data: series.map((s) => s.name), top: 0, type: "scroll" },
-      grid: { left: 60, right: hasTotal ? 60 : 20, top: 40, bottom: 36 },
+      legend: { data: legendNames, top: 0 },
+      grid: { left: 60, right: hasTotal ? 60 : 20, top: legendTop(legendNames), bottom: 36 },
       xAxis: { type: "category", data: years.map((y) => `FY${y}`) },
       yAxis: hasTotal ? [
-        { type: "value", name: "分部亿元" },
-        { type: "value", name: "合并亿元", position: "right", splitLine: { show: false } },
-      ] : { type: "value", name: "亿元" },
+        // 轴名不写：图例换行后轴名会与第二行图例重叠，单位已在图表标题「（亿元）」里。
+        { type: "value" },
+        { type: "value", position: "right", splitLine: { show: false } },
+      ] : { type: "value" },
       series,
     }, true);
   }
@@ -444,9 +575,11 @@
         name: segLabel(seg), type: "line", showSymbol: true, symbolSize: 5,
         data: years.map((y) => byYear[y] ?? null), connectNulls: false,
         lineStyle: { color: segColor(seg), width: 2 }, itemStyle: { color: segColor(seg) },
-        markLine: breakMarkLine(),
       };
     });
+    withBreakMark(series);
+    const legendNames = series.map((s) => s.name);
+    const missing = _profile?.margin_missing_years || [];
     segChart("seg-margin-chart").setOption({
       animation: false,
       tooltip: {
@@ -457,13 +590,16 @@
           params.forEach((p) => { if (p.value != null) lines.push(`${p.marker}${esc(p.seriesName)}：${Number(p.value).toFixed(1)}%`); });
           const brk = (_profile?.arch_breaks || []).find((b) => b.period === year);
           if (brk) lines.push(`<br/><span style="color:#b45309;font-size:11px">⚠ ${esc(brk.note)}</span>`);
-          return lines.join("<br/>");
+          if (missing.includes(year)) {
+            lines.push(`<br/><span style="color:#b45309;font-size:11px">⚠ 该年年报未提供分产品成本/毛利率明细，本图该年无数据点</span>`);
+          }
+          return lines.join("<br/>") + coverageNote(year);
         },
       },
-      legend: { data: series.map((s) => s.name), top: 0 },
-      grid: { left: 50, right: 20, top: 40, bottom: 36 },
+      legend: { data: legendNames, top: 0 },
+      grid: { left: 50, right: 20, top: legendTop(legendNames), bottom: 36 },
       xAxis: { type: "category", data: years.map((y) => `FY${y}`) },
-      yAxis: { type: "value", name: "%", scale: true },
+      yAxis: { type: "value", scale: true },
       series,
     }, true);
   }
@@ -515,6 +651,21 @@
     const breaks = _profile?.arch_breaks || [];
     if (breaks.length) {
       caveat += ` ⚠ <span style="color:#b45309">${breaks.map((b) => `FY${b.period} 口径变更`).join("、")}，跨断点不可直接比较；灰虚线「合并收入」为唯一可比总量。</span>`;
+    }
+    // 覆盖率提示：某年已披露分部占比合计明显 <100% 时，说明年报未拆分全部收入，
+    // 此时「结构变化」只描述已披露部分，不能读成整体收入结构。
+    const cov = _profile?.coverage_by_year || {};
+    const partial = Object.entries(cov).filter(([, v]) => v < 99.5).sort();
+    if (partial.length) {
+      caveat += ` ⚠ <span style="color:#b45309">${partial.map(([y, v]) => `FY${y} 已披露分部合计仅 ${v.toFixed(1)}%`).join("、")}，其余收入年报未按此维度拆分，上述结构变化仅覆盖已披露部分。</span>`;
+    }
+    const over = Object.entries(cov).filter(([, v]) => v > 100.5).sort();
+    if (over.length) {
+      caveat += ` <span style="color:#64748b">${over.map(([y, v]) => `FY${y} 占比合计 ${v.toFixed(1)}%`).join("、")}（含分部间交易未抵消）。</span>`;
+    }
+    const mm = _profile?.margin_missing_years || [];
+    if (mm.length) {
+      caveat += ` <span style="color:#64748b">FY${mm.join("、FY")} 年报未提供分产品成本明细，毛利率曲线该年无数据点。</span>`;
     }
     node.innerHTML = `📊 <strong>${esc(globalFirst)}→${esc(globalLast)} 结构变化</strong>：` + parts.join("；") + caveat;
   }

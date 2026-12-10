@@ -9,6 +9,7 @@
     "/calculator",
     "/products",
     "/company-research",
+    "/shareholder-research",
     "/compare",
     "/holders",
   ];
@@ -21,6 +22,7 @@
     ["/calculator", "计算器"],
     ["/products", "产品"],
     ["/company-research", "研究"],
+    ["/shareholder-research", "股东"],
   ];
   const MARKET_LINKS = [
     ["/industry", "行业"],

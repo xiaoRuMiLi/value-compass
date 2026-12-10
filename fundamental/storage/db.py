@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fundamental.utils import paths
 
-SCHEMA_VERSION = 10  # 9→10: research_facts（互联网研究事实库，带出处/口径/时点）
+SCHEMA_VERSION = 12  # 11→12: buyback_records 补 as_of_date（累计截止日）与公告编号
 
 _EXTRACTED_FINANCIAL_DDL = """
 CREATE TABLE IF NOT EXISTS extracted_financial_items (
@@ -97,8 +97,89 @@ CREATE INDEX IF NOT EXISTS idx_research_facts_stock_topic
   ON research_facts (stock_id, topic, period);
 """
 
-_MIGRATIONS = {
-    1: ["ALTER TABLE snapshots ADD COLUMN pct_change REAL;"],
+_SHAREHOLDER_RESEARCH_DDL = """
+-- 十大股东（总股本口径）。与 circulating_holders（十大流通股东）口径不同：
+-- 流通股东只统计无限售条件股份，总股本口径含限售股，且包含「香港中央结算有限公司」
+-- （沪港通）与 HKSCC NOMINEES（港股通名义持有人）。两个口径不可混用。
+CREATE TABLE IF NOT EXISTS top_holders (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  report_date TEXT NOT NULL,
+  rank INTEGER NOT NULL,
+  holder_name TEXT NOT NULL,
+  holder_code TEXT,
+  shares_type TEXT,
+  is_holdorg INTEGER,
+  hold_num REAL,
+  hold_ratio REAL,
+  change_num REAL,
+  change_ratio REAL,
+  is_new INTEGER NOT NULL DEFAULT 0,
+  market_value REAL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(stock_id, report_date, rank)
+);
+CREATE INDEX IF NOT EXISTS idx_top_holders_name
+  ON top_holders(holder_name, report_date);
+
+-- 股东户数历年序列。shareholder_count 只存户数，本表补齐户均持股/户均市值/
+-- 筹码集中度/区间股价，用于「股东人数 vs 股价」对照。
+CREATE TABLE IF NOT EXISTS holder_number_history (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  end_date TEXT NOT NULL,
+  holder_total_num REAL,
+  total_num_ratio REAL,
+  holder_a_num REAL,
+  holder_b_num REAL,
+  avg_free_shares REAL,
+  avg_freeshares_ratio REAL,
+  price REAL,
+  avg_hold_amt REAL,
+  hold_focus TEXT,
+  hold_ratio_total REAL,
+  freehold_ratio_total REAL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(stock_id, end_date)
+);
+
+-- 回购与注销明细。corporate_actions 的 buyback 行 amount/shares/price/status 全为 NULL，
+-- 只能作为公告索引；实际金额与注销情况从巨潮公告解析后落到本表。
+CREATE TABLE IF NOT EXISTS buyback_records (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  announce_date TEXT,
+  action_type TEXT NOT NULL,
+  shares REAL,
+  amount REAL,
+  avg_price REAL,
+  cancelled_shares REAL,
+  cancelled_amount REAL,
+  progress TEXT,
+  source_url TEXT,
+  source_quote TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(stock_id, action_type, announce_date)
+);
+
+-- 股市融资（IPO 募资 / 增发 / 配股 / 可转债），用于「从股市融资金额」与累计回报对比。
+CREATE TABLE IF NOT EXISTS equity_raising (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  raise_date TEXT,
+  raise_type TEXT NOT NULL,
+  shares REAL,
+  amount REAL,
+  price REAL,
+  currency TEXT DEFAULT 'CNY',
+  source_url TEXT,
+  source_quote TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(stock_id, raise_type, raise_date)
+);
+"""
+
+_MIGRATIONS = {    1: ["ALTER TABLE snapshots ADD COLUMN pct_change REAL;"],
     2: [
         "CREATE TABLE industries ("
         "id INTEGER PRIMARY KEY, code TEXT, name TEXT NOT NULL, "
@@ -124,6 +205,14 @@ _MIGRATIONS = {
     7: [_METRIC_EXPLANATION_CACHE_DDL],
     8: [_REPORT_DIGEST_DDL],
     9: [_RESEARCH_FACTS_DDL],
+    10: [_SHAREHOLDER_RESEARCH_DDL],
+    11: [
+        # 回购进展公告的累计口径截止日与公告日常常跨年（2024 年公告披露的是
+        # 「截至 2021-04-02 累计回购」），按公告日归属年度会把回购算错年份。
+        "ALTER TABLE buyback_records ADD COLUMN as_of_date TEXT;",
+        "ALTER TABLE buyback_records ADD COLUMN announce_no TEXT;",
+        "ALTER TABLE buyback_records ADD COLUMN plan_board_date TEXT;",
+    ],
 }
 
 

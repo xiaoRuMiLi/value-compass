@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>value-compass · 股东研究</title>
+  <link rel="stylesheet" href="/static/css/base.css?v=20261209a">
+  <link rel="stylesheet" href="/static/css/shareholder-research.css?v=20261209a">
+  <script src="/static/js/api.js?v=20261209a"></script>
+  <script src="/static/js/common.js?v=20261209a"></script>
+  <script src="/static/js/nav.js?v=20261209a" defer></script>
+</head>
+<body>
+  <main class="sh-page">
+    <section class="panel">
+      <div class="sh-head">
+        <h1>股东研究 · <span id="sh-name">—</span></h1>
+        <span id="sh-symbol" class="muted"></span>
+      </div>
+      <div id="sh-headline" class="sh-headline"></div>
+      <p id="sh-data-note" class="muted sh-note"></p>
+    </section>
+
+    <section class="panel">
+      <div class="interp-head">
+        <h2>LLM 股东回报叙述</h2>
+        <button id="sh-narr-btn" class="interp-btn" type="button">生成股东回报叙述</button>
+      </div>
+      <p class="muted">模板化叙述：股市融资额、累计回报、未来分红/回购承诺、未来回报率情景。只用已入库数据；融资额无可靠来源时明确标「不明」。</p>
+      <div id="sh-narr-status" class="sh-status"></div>
+      <div id="sh-narr-content" class="sh-narr"><div class="empty-note">尚无叙述，点击右上角生成。</div></div>
+    </section>
+
+    <section class="panel">
+      <h2>十大股东持仓历年变化</h2>
+      <p class="muted">折线可叠加多个股东；同股东跨报告期持仓（股数/占比）连线。每期新进与退出名单单独列出。港股只披露主要股东，结构口径与 A 股不同。</p>
+      <div class="sh-toolbar">
+        <label>股东筛选 <input id="sh-holder-filter" type="text" placeholder="输入股东名关键字"></label>
+        <label>纵轴 <select id="sh-holder-metric"><option value="shares">持股数（股）</option><option value="ratio">持股比例（%）</option></select></label>
+        <span id="sh-holder-count" class="muted"></span>
+      </div>
+      <div id="sh-holder-chart" class="chart chart-md"></div>
+      <h3>各期新进 / 退出</h3>
+      <div id="sh-holder-turnover" class="sh-turnover"></div>
+      <h3>牛散 / 自然人股东足迹</h3>
+      <p class="muted" id="sh-footprint-note"></p>
+      <div id="sh-footprint" class="sh-turnover"></div>
+    </section>
+
+    <section class="panel">
+      <h2>股东户数与股价</h2>
+      <p class="muted">柱状为股东户数（左轴），折线为对应期末股价（右轴）。户数下降、股价上升通常意味着筹码集中。</p>
+      <div id="sh-count-chart" class="chart chart-md"></div>
+    </section>
+
+    <section class="panel">
+      <h2>北向（沪/深股通）持股与股价</h2>
+      <p class="muted" id="sh-nb-note">东财免费接口仅保留近期日度持股明细，历史全序列不可得时按实际覆盖区间展示，不伪造更早数据。</p>
+      <div id="sh-nb-chart" class="chart chart-md"></div>
+    </section>
+
+    <section class="panel">
+      <h2>历年股东回报：分红 + 回购注销</h2>
+      <p class="muted">分红按除权日每股现金（元）；回购注销按方案归并后明确披露的注销金额（亿元）。股权激励/员工持股回购不计入回报。两套口径分列，不相加。</p>
+      <div id="sh-return-chart" class="chart chart-md"></div>
+      <div id="sh-buyback-summary" class="sh-summary"></div>
+    </section>
+
+    <section class="panel">
+      <h2>分红复投总回报率（TSR）与区间选择</h2>
+      <p class="muted">TSR = 分红按除权日收盘价复投后的期末市值 / 期初投入 − 1。回购注销是现金回报以外的口径，不重复计入复投。可选择任意历史区间。</p>
+      <div class="sh-toolbar">
+        <label>起始 <input id="sh-tsr-start" type="date"></label>
+        <label>结束 <input id="sh-tsr-end" type="date"></label>
+        <button id="sh-tsr-btn" class="btn">计算区间回报</button>
+      </div>
+      <div id="sh-tsr-result" class="sh-tsr-result"></div>
+      <div id="sh-tsr-chart" class="chart chart-md"></div>
+    </section>
+
+    <section class="panel">
+      <h2>从股市融资与累计回报对照</h2>
+      <div id="sh-raising" class="sh-summary"></div>
+    </section>
+  </main>
+  <script src="/static/js/vendor/echarts.min.js"></script>
+  <script src="/static/js/shareholder-research.js?v=20261209a"></script>
+</body>
+</html>

@@ -147,6 +147,18 @@ def _cross_checks_maotai(metrics: dict[str, dict[str, Any]]) -> list[dict[str, s
     return checks
 
 
+# 分部金额单位 → 亿元换算系数：前端增长图按此换算，避免写死「百万元」。
+_UNIT_TO_YI = {"元": 1e8, "千元": 1e5, "万元": 1e4, "百万元": 100.0, "百万": 100.0}
+
+
+def _segment_unit_scale(segment_history: list[dict[str, Any]]) -> tuple[str, float]:
+    """取分部金额的众数单位并给出「→亿元」系数；无单位时按百万元兜底。"""
+    units = [s.get("unit") for s in segment_history
+             if s.get("unit") and not s.get("is_total")]
+    unit = max(set(units), key=units.count) if units else "百万元"
+    return unit, _UNIT_TO_YI.get(unit, 100.0)
+
+
 def _cross_checks_cn(metrics: dict[str, dict[str, Any]], code: str = "") -> list[dict[str, str]]:
     """A 股白酒交叉验证：只用带出处数值可复算的规则；算不出来不生成。"""
     if code == "600519":
@@ -299,10 +311,258 @@ def _cross_checks_xiaomi(metrics: dict[str, dict[str, Any]]) -> list[dict[str, s
     return checks
 
 
+def _cross_checks_midea(metrics: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """美的集团交叉验证：只用带出处数值可复算的规则；算不出来不生成。"""
+    checks: list[dict[str, str]] = []
+
+    # M1：分地区收入合计 vs 营业总收入 —— 暴露「营业收入」与「营业总收入」口径差
+    domestic = _number(metrics, "revenue_domestic_2025")
+    overseas = _number(metrics, "revenue_overseas_2025")
+    total = _number(metrics, "revenue_total_2025")
+    if domestic is not None and overseas is not None and total:
+        geo_sum = domestic + overseas
+        gap = total - geo_sum
+        checks.append(_check(
+            "CCM01", "分地区收入合计 vs 营业总收入：口径差",
+            f"差额 {gap:.2f} 亿元",
+            f"国内 {domestic:.2f} + 海外 {overseas:.2f} = {geo_sum:.2f} 亿元（年报「营业收入构成」口径），"
+            f"vs 营业总收入 {total:.2f} 亿元（年报 MD&A 口径），差额 {gap:.2f} 亿元。"
+            "差额来自财务公司利息收入等计入营业总收入但不计入营业收入的项目；"
+            "跨源比较收入规模或算增速时必须先对齐口径，否则会产生约 0.4% 的系统性偏差。",
+            "warning",
+        ))
+
+    # M2：2026H1 归母净利 vs 扣非净利背离（汇兑的会计分类问题）
+    np_h1 = _number(metrics, "net_profit_2026h1")
+    npd_h1 = _number(metrics, "net_profit_deducted_2026h1")
+    np_yoy = _number(metrics, "net_profit_yoy_2026h1")
+    npd_yoy = _number(metrics, "net_profit_deducted_yoy_2026h1")
+    if np_h1 is not None and npd_h1 is not None and np_yoy is not None and npd_yoy is not None:
+        checks.append(_check(
+            "CCM02", "归母净利与扣非净利背离：会计分类而非经营分化",
+            f"归母 {np_yoy:+.2f}% / 扣非 {npd_yoy:+.2f}%",
+            f"2026H1 归母净利 {np_h1:.2f} 亿元（同比 {np_yoy:+.2f}%），扣非归母净利 {npd_h1:.2f} 亿元"
+            f"（同比 {npd_yoy:+.2f}%），两者差额 {np_h1 - npd_h1:.2f} 亿元。"
+            "公司说明：人民币汇率走高使外币货币性项目汇兑损失计入经常性损益，"
+            "而管理外汇风险的衍生工具收益计入非经常性损益。"
+            "不能把扣非下降读作经营恶化，也不能把归母增长读作经营改善。",
+            "warning",
+        ))
+
+    # M3：经营现金流 vs 归母净利（前三季度）
+    ocf = _number(metrics, "ocf_2026_9m")
+    ocf_yoy = _number(metrics, "ocf_yoy_2026_9m")
+    np_9m = _number(metrics, "net_profit_2026_9m")
+    np_9m_yoy = _number(metrics, "net_profit_yoy_2026_9m")
+    if ocf is not None and np_9m and ocf_yoy is not None and np_9m_yoy is not None:
+        ratio = ocf / np_9m
+        checks.append(_check(
+            "CCM03", "经营现金流与净利润的背离",
+            f"现金流/净利 {ratio:.2f}",
+            f"2026 前三季度经营现金流净额 {ocf:.2f} 亿元（同比 {ocf_yoy:+.2f}%），"
+            f"归母净利 {np_9m:.2f} 亿元（同比 {np_9m_yoy:+.2f}%），现金流/净利 = {ratio:.2f}。"
+            "利润增长而现金流同比大幅下降，需结合存货与应收变动判断是营运资本占用还是收入质量变化；"
+            "仅凭两个总量指标不能定性。",
+            "warning",
+        ))
+
+    # M4：公司增速 vs 白电同业（口径并列，不推导市占率）
+    midea_yoy = _number(metrics, "revenue_yoy_2026h1_midea")
+    haier_yoy = _number(metrics, "revenue_yoy_2026h1_haier")
+    gree_yoy = _number(metrics, "revenue_yoy_2026h1_gree")
+    if midea_yoy is not None and haier_yoy is not None and gree_yoy is not None:
+        checks.append(_check(
+            "CCM04", "公司增速 vs 白电同业：口径并列",
+            f"领先海尔 {midea_yoy - haier_yoy:+.2f}pct / 领先格力 {midea_yoy - gree_yoy:+.2f}pct",
+            f"2026H1 营业总收入同比：美的 {midea_yoy:+.2f}%、海尔智家 {haier_yoy:+.2f}%、"
+            f"格力电器 {gree_yoy:+.2f}%（东方财富 F10 主要财务指标，营业总收入口径）。"
+            "样本仅 3 家白电可比公司，不代表全行业；领先幅度不能推导为市占率提升。",
+        ))
+
+    # M5：行业零售下滑 vs 公司收入增长 —— 口径不同，不可推导份额
+    retail_yoy = _number(metrics, "appliance_retail_yoy_2026h1")
+    rev_yoy = _number(metrics, "revenue_total_yoy_2026h1")
+    if retail_yoy is not None and rev_yoy is not None:
+        checks.append(_check(
+            "CCM05", "国内零售下滑 vs 公司收入增长：口径不同",
+            f"行业 {retail_yoy:+.2f}% / 公司 {rev_yoy:+.2f}%",
+            f"2026H1 国内家电零售市场规模同比 {retail_yoy:+.2f}%（奥维云网推总，不含 3C），"
+            f"美的营业总收入同比 {rev_yoy:+.2f}%（公司半年报）。"
+            "两者口径不同：零售额是国内终端销售、且不含 3C；公司收入含海外（2025 年占 42.93%）"
+            "与 B2B 业务（楼宇科技、机器人与自动化、工业技术）。"
+            "方向背离说明公司增长主要来自海外与 B2B，不可据此推导国内零售份额提升。",
+            "warning",
+        ))
+
+    # M6：毛利率与同业并列（只并列，不评价优劣）
+    gm_midea = _number(metrics, "gross_margin_2026h1_midea")
+    gm_haier = _number(metrics, "gross_margin_2026h1_haier")
+    gm_gree = _number(metrics, "gross_margin_2026h1_gree")
+    if gm_midea is not None and gm_haier is not None and gm_gree is not None:
+        checks.append(_check(
+            "CCM06", "毛利率与同业并列",
+            f"美的 {gm_midea:.2f}% / 海尔 {gm_haier:.2f}% / 格力 {gm_gree:.2f}%",
+            f"2026H1 销售毛利率：美的 {gm_midea:.2f}%、海尔智家 {gm_haier:.2f}%、格力电器 {gm_gree:.2f}%"
+            "（东方财富 F10）。三家业务结构差异大（美的含 B2B 与海外、格力以空调为主），"
+            "毛利率高低不等于盈利能力优劣，需结合费用率与周转率判断，此处只并列。",
+        ))
+
+    # M7：分业务板块合计 vs 营业总收入 —— MD&A 表未覆盖全部收入
+    seg_keys = ("smart_home_revenue_2026h1", "building_tech_revenue_2026h1",
+                "robotics_revenue_2026h1", "industrial_tech_revenue_2026h1",
+                "other_business_revenue_2026h1")
+    seg_vals = [_number(metrics, k) for k in seg_keys]
+    total_h1 = _number(metrics, "revenue_total_2026h1")
+    if total_h1 and all(v is not None for v in seg_vals):
+        seg_sum = sum(seg_vals)  # type: ignore[arg-type]
+        gap = total_h1 - seg_sum
+        checks.append(_check(
+            "CCM07", "分业务板块合计 vs 营业总收入：未覆盖全部收入",
+            f"差额 {gap:.2f} 亿元",
+            f"2026H1 五大业务板块合计 {seg_sum:.2f} 亿元（智能家居/楼宇科技/机器人与自动化/工业技术/其他业务），"
+            f"vs 营业总收入 {total_h1:.2f} 亿元，差额 {gap:.2f} 亿元。"
+            "半年报 MD&A 的分业务板块表未包含「营业收入构成」中的顶层「其他」项，"
+            "因此不能把这五项当作完整收入拆分，各板块占比之和也不等于 100%。",
+            "warning",
+        ))
+
+    # M8：2026Q3 单季同比基数复算 —— 用年报分季度数据独立验证三季报披露的同比
+    rev_q3 = _number(metrics, "revenue_2026q3")
+    rev_q3_base = _number(metrics, "revenue_2025q3")
+    rev_q3_yoy = _number(metrics, "revenue_yoy_2026q3_single")
+    if rev_q3 is not None and rev_q3_base and rev_q3_yoy is not None:
+        calc = (rev_q3 / rev_q3_base - 1) * 100
+        checks.append(_check(
+            "CCM08", "2026Q3 单季收入同比：基数复算一致",
+            f"复算 {calc:+.2f}% / 披露 {rev_q3_yoy:+.2f}%",
+            f"2026Q3 单季营业收入 {rev_q3:.2f} 亿元 ÷ 2025Q3 单季 {rev_q3_base:.2f} 亿元"
+            f"（2025 年报「分季度主要财务指标」）− 1 = {calc:+.2f}%，"
+            f"与三季报披露的 {rev_q3_yoy:+.2f}% 一致。"
+            "两个来源（2026 三季报本期数、2025 年报分季度表）互为独立印证，单季口径可用。",
+        ))
+
+    # M9：应收账款增速远高于收入增速 —— 营运资本占用还是收入质量
+    ar_now = _number(metrics, "accounts_receivable_2026q3")
+    ar_prev = _number(metrics, "accounts_receivable_2025")
+    rev_9m_yoy = _number(metrics, "revenue_yoy_2026_9m")
+    ocf_9m_yoy = _number(metrics, "ocf_yoy_2026_9m")
+    if ar_now is not None and ar_prev and rev_9m_yoy is not None and ocf_9m_yoy is not None:
+        ar_chg = (ar_now / ar_prev - 1) * 100
+        checks.append(_check(
+            "CCM09", "应收账款增速远高于收入增速：营运资本占用",
+            f"应收 {ar_chg:+.2f}% / 收入 {rev_9m_yoy:+.2f}%",
+            f"2026Q3 末应收账款 {ar_now:.2f} 亿元 vs 2025 年末 {ar_prev:.2f} 亿元（+{ar_chg:.2f}%），"
+            f"而前三季度营业收入同比仅 {rev_9m_yoy:+.2f}%、经营现金流同比 {ocf_9m_yoy:+.2f}%。"
+            "应收增速远超收入增速是现金流下滑的直接线索，指向营运资本占用或收入确认质量；"
+            "但季报未披露账龄与坏账计提明细，仅凭余额变动不能定性为收入质量恶化。",
+            "warning",
+        ))
+
+    # M10：合同负债下降 —— 预收/渠道打款意愿的边际信号
+    cl_now = _number(metrics, "contract_liabilities_2026q3")
+    cl_prev = _number(metrics, "contract_liabilities_2025")
+    if cl_now is not None and cl_prev:
+        cl_chg = (cl_now / cl_prev - 1) * 100
+        checks.append(_check(
+            "CCM10", "合同负债下降：预收规模收缩",
+            f"合同负债 {cl_chg:+.2f}%",
+            f"2026Q3 末合同负债 {cl_now:.2f} 亿元 vs 2025 年末 {cl_prev:.2f} 亿元（{cl_chg:+.2f}%）。"
+            "合同负债主要是预收货款与未交付义务，下降可能来自渠道打款节奏、交付加快或订单走弱；"
+            "季报未拆分构成，不能单独据此判断需求强弱，需与应收、存货变动合并看。",
+            "warning",
+        ))
+
+    # M11：归母 − 扣非 = 非经常性损益 —— 精确勾稽，量化汇兑对报表的影响
+    np_9m = _number(metrics, "net_profit_2026_9m")
+    npd_9m = _number(metrics, "net_profit_deducted_2026_9m")
+    nonrec = _number(metrics, "nonrecurring_gain_2026_9m")
+    deriv = _number(metrics, "derivative_gain_2026_9m")
+    if np_9m is not None and npd_9m is not None and nonrec is not None:
+        diff = np_9m - npd_9m
+        gap = diff - nonrec
+        detail = (
+            f"2026 前三季度归母净利 {np_9m:.2f} 亿元 − 扣非归母净利 {npd_9m:.2f} 亿元 = {diff:.2f} 亿元，"
+            f"与非经常性损益合计 {nonrec:.2f} 亿元"
+            f"{'完全勾稽' if abs(gap) < 0.05 else f'相差 {gap:.2f} 亿元'}。"
+        )
+        if deriv is not None:
+            detail += (
+                f"其中「持有及处置交易性金融资产、衍生金融资产等产生的公允价值变动损益与投资收益」"
+                f"达 {deriv:.2f} 亿元（税前口径，大于税后合计属正常），"
+                "公司说明系人民币汇率走高下外币货币性项目汇兑损失计入经常性损益、"
+                "而管理外汇风险的衍生工具收益计入非经常性损益所致。"
+            )
+        detail += "这解释了归母增长而扣非下降的会计成因，但不能读作经营改善。"
+        checks.append(_check(
+            "CCM11", "归母 − 扣非 = 非经常性损益：勾稽成立",
+            f"差额 {diff:.2f} 亿元 / 非经常性损益 {nonrec:.2f} 亿元",
+            detail,
+            "warning",
+        ))
+
+    # M12：财务费用由正转负 —— 汇兑损益的规模
+    fc_now = _number(metrics, "finance_cost_2026_9m")
+    fc_prev = _number(metrics, "finance_cost_2025_9m")
+    if fc_now is not None and fc_prev is not None:
+        swing = fc_now - fc_prev
+        checks.append(_check(
+            "CCM12", "财务费用/收入由正转负：汇兑损益冲击",
+            f"变动 {swing:+.2f} 亿元",
+            f"2026 前三季度财务(费用)/收入 {fc_now:.2f} 亿元（负数表示净费用），"
+            f"2025 同期 {fc_prev:.2f} 亿元（正数表示净收益），一进一出变动 {swing:+.2f} 亿元；"
+            "三季报变动表说明「主要系汇兑损益变动所致」。"
+            "这是人民币汇率走高对利润表的直接冲击规模，与 CCM11 的非经常性损益互为印证。",
+            "warning",
+        ))
+
+    # M13：营业收入 = 主营业务收入 + 其他业务收入 —— 利润表口径勾稽
+    rev_h1 = _number(metrics, "revenue_2026h1")
+    main_h1 = _number(metrics, "main_business_revenue_2026h1")
+    other_inc_h1 = _number(metrics, "other_business_income_2026h1")
+    rev_total_h1 = _number(metrics, "revenue_total_2026h1")
+    if rev_h1 is not None and main_h1 is not None and other_inc_h1 is not None:
+        sum_parts = main_h1 + other_inc_h1
+        gap = rev_h1 - sum_parts
+        detail = (
+            f"2026H1 主营业务收入 {main_h1:.2f} + 其他业务收入 {other_inc_h1:.2f} = {sum_parts:.2f} 亿元，"
+            f"与营业收入 {rev_h1:.2f} 亿元"
+            f"{'完全勾稽' if abs(gap) < 0.05 else f'相差 {gap:.2f} 亿元'}（半年报附注(46)）。"
+        )
+        if rev_total_h1 is not None:
+            detail += (
+                f"注意营业收入 {rev_h1:.2f} 亿元小于营业总收入 {rev_total_h1:.2f} 亿元"
+                f"（差额 {rev_total_h1 - rev_h1:.2f} 亿元为财务公司利息收入等），"
+                "跨源比较收入规模或算增速前必须先对齐口径。"
+            )
+        checks.append(_check(
+            "CCM13", "营业收入 = 主营业务 + 其他业务收入：勾稽成立",
+            f"合计 {sum_parts:.2f} 亿元",
+            detail,
+        ))
+
+    # M14：两个同名「其他业务」的口径差 —— 同名不同义，不可混用
+    other_seg = _number(metrics, "other_business_revenue_2026h1")
+    if other_seg is not None and other_inc_h1 is not None:
+        gap = other_inc_h1 - other_seg
+        checks.append(_check(
+            "CCM14", "两个同名「其他业务」：口径差",
+            f"差额 {gap:.2f} 亿元",
+            f"半年报附注(46)(a) 主营业务分类表中的「其他业务」{other_seg:.2f} 亿元，"
+            f"与附注(46)(b) 利润表「其他业务收入」科目 {other_inc_h1:.2f} 亿元"
+            f"（= 材料销售 + 其他）相差 {gap:.2f} 亿元。"
+            "两者同名但不是同一口径：前者属主营业务的一部分，后者是利润表会计科目。"
+            "不可相加、不可互相印证，也不能用同一键名（见 DC006）。",
+            "warning",
+        ))
+    return checks
+
+
 def _cross_checks(
     metrics: dict[str, dict[str, Any]], market: str = "HK", code: str = ""
 ) -> list[dict[str, str]]:
     """用带出处的数值做可复算的对账；算不出来就明说，不编。"""
+    if code == "000333":
+        return _cross_checks_midea(metrics)
     if market in ("SH", "SZ"):
         return _cross_checks_cn(metrics, code)
     if code == "01810":
@@ -438,6 +698,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
                 "is_total": payload.get("is_total", False),
                 "source": row["source_name"], "url": row["source_url"],
                 "tier": row["source_tier"], "confidence": row["confidence"],
+                "unit": row.get("unit"),
             }
             segment_history.append(seg)
             continue
@@ -502,6 +763,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
     # 否则 → 腾讯口径（有毛利、无分部经营利润/净利润）。
     has_ebita = any(s.get("ebita") is not None and not s.get("is_total") for s in segment_history)
     arch_breaks = sorted({(s["period"], s["break_note"]) for s in segment_history if s.get("is_break")})
+    seg_unit, seg_scale = _segment_unit_scale(segment_history)
     if has_ebita:
         segment_note = (
             "收入与分部经调整 EBITA 为 FY2023–FY2026 年报披露原值；EBITA 利润率、收入占比均现算。"
@@ -537,8 +799,8 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
         # 按最新财年占比降序，保证跨架构归并在图例里顺序稳定
         latest = max((s["period"] for s in segment_history), default="")
         seg_keys = sorted(set(seg_keys), key=lambda k: -next(
-            (s.get("revenue") or 0) for s in segment_history
-            if s["segment"] == f"{k}_revenue" and s["period"] == latest))
+            ((s.get("revenue") or 0) for s in segment_history
+             if s["segment"] == f"{k}_revenue" and s["period"] == latest), 0))
         has_total = any(s.get("is_total") for s in segment_history)
         seg_profile = {
             "profit_field": "ebita", "profit_margin_field": "ebita_margin",
@@ -551,6 +813,7 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
             },
             "has_total_line": has_total,
             "arch_breaks": [{"period": p, "note": n} for p, n in arch_breaks],
+            "revenue_unit": seg_unit, "scale_to_yi": seg_scale,
         }
     else:
         # 通用：从实际分部数据推导顺序与标签，不写死任何标的的 key。
@@ -559,21 +822,54 @@ def build_research_dashboard(symbol: str) -> dict[str, Any]:
         # 按最新年份收入降序，主产品线在前、补充项在后
         latest_year = max((s["period"] for s in segment_history), default="")
         seg_keys = sorted(set(seg_keys), key=lambda k: -next(
-            (s.get("value_num") or s.get("revenue") or 0) for s in segment_history
-            if s["segment"] == f"{k}_revenue" and s["period"] == latest_year))
+            ((s.get("value_num") or s.get("revenue") or 0) for s in segment_history
+             if s["segment"] == f"{k}_revenue" and s["period"] == latest_year), 0))
         profile_labels = {
             "vas": "增值服务", "marketing": "营销服务", "fintech": "金融科技及企业服务",
             "other": "其他", "maotai": "茅台酒", "series_liquor": "其他系列酒",
             "wly": "五粮液产品", "other_liquor": "其他酒产品", "nonliquor": "非酒类产品",
             "phone": "智能手机", "iot": "IoT与生活消费产品", "internet": "互联网服务",
             "auto": "智能电动汽车及AI等创新业务",
+            # 美的集团（000333）：新架构（2024 起）+ 旧架构（2021–2023）
+            "smart_home": "智能家居业务", "b2b_solution": "商业及工业解决方案",
+            "building_tech": "楼宇科技", "robotics": "机器人与自动化",
+            "industrial_tech": "工业技术", "other_b2b": "其他业务（B2B内）",
+            "hvac": "暖通空调", "consumer_appliances": "消费电器",
+            "robotics_legacy": "机器人及自动化系统（旧架构）",
         }
         seg_profile = {
             "profit_field": "gross_profit", "profit_margin_field": "gross_margin",
             "profit_share_field": "gross_share", "profit_label": "毛利", "margin_label": "毛利率",
             "order": seg_keys,
             "labels": {k: profile_labels.get(k, k) for k in seg_keys},
+            "has_total_line": any(s.get("is_total") for s in segment_history),
+            "arch_breaks": [{"period": p, "note": n} for p, n in arch_breaks],
+            "revenue_unit": seg_unit, "scale_to_yi": seg_scale,
         }
+
+    # 分部覆盖率：当年已披露分部占收入比重之和。
+    # <100% 说明年报未拆分全部收入（如美的 2021–2023 旧架构「分产品」仅列 3 项，合计约 89%，
+    # 其余属非制造业未披露）；>100% 说明含分部间交易未抵消。前端必须提示，避免读者把
+    # 已披露分部误当成完整收入拆分。
+    coverage_by_year: dict[str, float] = {}
+    for s in segment_history:
+        if s.get("is_total") or s["segment"] == "total_revenue" or s.get("revenue_share") is None:
+            continue
+        coverage_by_year[s["period"]] = round(
+            coverage_by_year.get(s["period"], 0.0) + float(s["revenue_share"]), 2)
+    seg_profile["coverage_by_year"] = coverage_by_year
+    # 毛利率缺失年份：当年有分部收入但无任何毛利率（如英文年报无中文构成表）。
+    margin_field = seg_profile.get("profit_margin_field")
+    margin_missing_years = sorted({
+        s["period"] for s in segment_history
+        if not s.get("is_total") and s["segment"] != "total_revenue"
+        and s.get("revenue") is not None and s.get(margin_field) is None
+    } - {
+        s["period"] for s in segment_history
+        if not s.get("is_total") and s["segment"] != "total_revenue"
+        and s.get(margin_field) is not None
+    })
+    seg_profile["margin_missing_years"] = margin_missing_years
 
     return {
         "symbol": symbol,

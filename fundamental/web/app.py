@@ -95,3 +95,9 @@ def products_page() -> FileResponse:
 def company_research_page() -> FileResponse:
     """产品·行业研究页：互联网结构化源 + LLM 财报抽取两条并行链路。"""
     return FileResponse(_PAGES_DIR / "company-research.html")
+
+
+@app.get("/shareholder-research")
+def shareholder_research_page() -> FileResponse:
+    """股东研究页：十大股东 / 户数 / 北向 / 回购注销 / TSR / 融资额。"""
+    return FileResponse(_PAGES_DIR / "shareholder-research.html")

@@ -1,0 +1,311 @@
+(function () {
+  const symbol = new URLSearchParams(window.location.search).get("symbol") || "000333.SZ";
+  const { getJSON, postJSON } = window.VC;
+  const charts = {};
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  }
+  function fmt(v, digits = 2) {
+    if (v == null || v === "" || (typeof v === "number" && !isFinite(v))) return "—";
+    if (typeof v === "number") return v.toLocaleString("zh-CN", { maximumFractionDigits: digits });
+    return esc(v);
+  }
+  function yi(v, digits = 2) { return v == null ? "—" : fmt(v / 1e8, digits) + " 亿"; }
+  function pct(v, digits = 2) { return v == null ? "—" : fmt(v * 100, digits) + "%"; }
+  function chart(id) {
+    if (!charts[id]) charts[id] = echarts.init(document.getElementById(id));
+    return charts[id];
+  }
+  const baseGrid = { left: 60, right: 60, top: 50, bottom: 40 };
+
+  let DATA = null;
+
+  function renderHeadline(h) {
+    const box = document.getElementById("sh-headline");
+    const items = [
+      ["总市值", h.market_value_yi == null ? "—" : fmt(h.market_value_yi) + " 亿元", ""],
+      ["基金持仓", h.fund_holdings_total == null ? "—" : fmt(h.fund_holdings_total / 1e8) + " 亿股", h.fund_holdings_date || ""],
+      ["基金持仓市值", h.fund_holdings_market_value == null ? "—" : fmt(h.fund_holdings_market_value / 1e8) + " 亿元", ""],
+      ["北向持股", h.northbound_shares == null ? "—" : yi(h.northbound_shares, 0) + " 股", h.northbound_date || ""],
+      ["北向占比", h.northbound_ratio == null ? "—" : fmt(h.northbound_ratio) + "%", ""],
+      ["股息率 TTM", h.dividend_yield_ttm == null ? "—" : pct(h.dividend_yield_ttm), "近12月每股现金分红 / 最新收盘价"],
+      ["最新收盘", h.latest_close == null ? "—" : fmt(h.latest_close) + " 元", ""],
+    ];
+    box.innerHTML = items.map(([k, v, s]) =>
+      `<div class="sh-kpi"><span class="k-label">${esc(k)}</span><span class="k-value">${v}</span>${s ? `<span class="k-sub">${esc(s)}</span>` : ""}</div>`
+    ).join("");
+  }
+
+  function renderHolderChart() {
+    const th = DATA.top_holders || {};
+    const filter = document.getElementById("sh-holder-filter").value.trim();
+    const metric = document.getElementById("sh-holder-metric").value;
+    let series = th.series || [];
+    if (filter) series = series.filter((s) => s.name.toLowerCase().includes(filter.toLowerCase()));
+    // 默认取持仓市值/占比最大的前 12 个，避免 50 条折线糊成一团
+    if (!filter && series.length > 12) {
+      series = series.slice().sort((a, b) => {
+        const av = a.points[a.points.length - 1]?.[metric] || 0;
+        const bv = b.points[b.points.length - 1]?.[metric] || 0;
+        return bv - av;
+      }).slice(0, 12);
+    }
+    document.getElementById("sh-holder-count").textContent =
+      `显示 ${series.length} / ${(th.series || []).length} 位股东 · 共 ${th.total_records || 0} 条记录`;
+    const allDates = [...new Set(series.flatMap((s) => s.points.map((p) => p.date)))].sort();
+    chart("sh-holder-chart").setOption({
+      tooltip: { trigger: "axis" },
+      legend: { type: "scroll", top: 6, data: series.map((s) => s.name) },
+      grid: baseGrid,
+      xAxis: { type: "category", data: allDates, axisLabel: { rotate: 30 } },
+      yAxis: { type: "value", name: metric === "shares" ? "持股数（股）" : "持股比例（%）" },
+      series: series.map((s) => ({
+        name: s.name, type: "line", connectNulls: false, showSymbol: allDates.length < 24, symbolSize: 4,
+        data: allDates.map((d) => {
+          const p = s.points.find((x) => x.date === d);
+          return p ? (metric === "shares" ? p.shares : p.ratio) : null;
+        }),
+      })),
+    }, true);
+
+    // 新进/退出（最近 12 期）
+    const turns = th.turnover || {};
+    const dates = Object.keys(turns).sort().reverse().slice(0, 12);
+    document.getElementById("sh-holder-turnover").innerHTML = dates.map((d) => {
+      const t = turns[d] || {};
+      const ins = (t.entered || []).map((x) => `<span class="enter">+ ${esc(x)}</span>`).join("、");
+      const outs = (t.exited || []).map((x) => `<span class="exit">− ${esc(x)}</span>`).join("、");
+      return `<div class="turn-row"><span class="turn-date">${esc(d)}</span>${ins || "—"}${outs ? "　" + outs : ""}</div>`;
+    }).join("") || '<div class="empty-note">无股东更迭数据</div>';
+
+    // 牛散/自然人足迹
+    const fps = th.individual_footprints || [];
+    document.getElementById("sh-footprint-note").textContent =
+      th.individual_note || "仅记录各期披露持股，未披露的买卖价位不臆测。";
+    document.getElementById("sh-footprint").innerHTML = fps.slice(0, 15).map((f) => {
+      const up = f.change_shares > 0;
+      return `<div class="turn-row"><b>${esc(f.name)}</b> · ${esc(f.first_date)} → ${esc(f.last_date)} · ` +
+        `持股 ${fmt(f.first_shares, 0)} → ${fmt(f.last_shares, 0)} 股 · ` +
+        `<span style="color:${up ? "#c0392b" : "#27ae60"}">${up ? "增持" : "减持"} ${fmt(Math.abs(f.change_shares), 0)} 股</span>` +
+        ` · 出现 ${f.appearances} 期</div>`;
+    }).join("") || '<div class="empty-note">无连续披露的自然人股东足迹</div>';
+  }
+
+  function renderCountChart() {
+    const rows = DATA.holder_count || [];
+    const prices = DATA.prices || [];
+    const priceMap = {}; prices.forEach((p) => { priceMap[p.trade_date] = p.close; });
+    // 股东户数按披露日取最近交易日收盘价
+    const dates = rows.map((r) => r.end_date);
+    chart("sh-count-chart").setOption({
+      tooltip: { trigger: "axis" },
+      legend: { data: ["股东户数", "股价"], top: 6 },
+      grid: baseGrid,
+      xAxis: { type: "category", data: dates, axisLabel: { rotate: 30 } },
+      yAxis: [
+        { type: "value", name: "股东户数" },
+        { type: "value", name: "股价（元）", position: "right" },
+      ],
+      series: [
+        { name: "股东户数", type: "bar", data: rows.map((r) => r.holder_total_num), itemStyle: { color: "#5a7fb8" } },
+        { name: "股价", type: "line", yAxisIndex: 1, data: dates.map((d) => priceMap[d] ?? null), connectNulls: true, itemStyle: { color: "#c0392b" } },
+      ],
+    }, true);
+  }
+
+  function renderNbChart() {
+    const nb = DATA.northbound || {};
+    const rows = nb.rows || [];
+    document.getElementById("sh-nb-note").textContent =
+      `北向持股覆盖 ${nb.coverage || "无数据"}（${nb.count || 0} 个交易日）。` +
+      `东财免费接口仅保留近期日度明细，更早历史无法通过公开接口可靠获取，故不展示。`;
+    if (!rows.length) {
+      chart("sh-nb-chart").clear();
+      return;
+    }
+    const prices = DATA.prices || [];
+    const priceMap = {}; prices.forEach((p) => { priceMap[p.trade_date] = p.close; });
+    const dates = rows.map((r) => r.trade_date);
+    chart("sh-nb-chart").setOption({
+      tooltip: { trigger: "axis" },
+      legend: { data: ["北向持股占比", "收盘价"], top: 6 },
+      grid: baseGrid,
+      xAxis: { type: "category", data: dates },
+      yAxis: [
+        { type: "value", name: "持股占比（%）" },
+        { type: "value", name: "股价（元）", position: "right" },
+      ],
+      series: [
+        { name: "北向持股占比", type: "line", data: rows.map((r) => r.hold_ratio), itemStyle: { color: "#2c7fb8" }, smooth: true },
+        { name: "收盘价", type: "line", yAxisIndex: 1, data: dates.map((d) => priceMap[d] ?? null), itemStyle: { color: "#c0392b" } },
+      ],
+    }, true);
+  }
+
+  function renderReturnChart() {
+    const divs = DATA.dividends || [];
+    const byYear = {};
+    divs.forEach((d) => {
+      if (!d.ex_date || !d.cash_per_share) return;
+      const y = d.ex_date.slice(0, 4);
+      byYear[y] = (byYear[y] || 0) + d.cash_per_share;
+    });
+    const bb = DATA.buyback || {};
+    const schemes = bb.by_scheme || [];
+    const cancelByYear = {};
+    schemes.filter((s) => s.progress === "cancellation" && s.cancelled_amount).forEach((s) => {
+      const y = (s.as_of_date || s.announce_date || "").slice(0, 4);
+      if (y) cancelByYear[y] = (cancelByYear[y] || 0) + s.cancelled_amount / 1e8;
+    });
+    const years = [...new Set([...Object.keys(byYear), ...Object.keys(cancelByYear)])].sort();
+    chart("sh-return-chart").setOption({
+      tooltip: { trigger: "axis" },
+      legend: { data: ["每股现金分红（元）", "回购注销金额（亿元）"], top: 6 },
+      grid: baseGrid,
+      xAxis: { type: "category", data: years },
+      yAxis: [
+        { type: "value", name: "每股分红（元）" },
+        { type: "value", name: "注销金额（亿元）", position: "right" },
+      ],
+      series: [
+        { name: "每股现金分红（元）", type: "bar", data: years.map((y) => byYear[y] ?? null), itemStyle: { color: "#5a7fb8" } },
+        { name: "回购注销金额（亿元）", type: "bar", yAxisIndex: 1, data: years.map((y) => cancelByYear[y] ?? null), itemStyle: { color: "#c0392b" } },
+      ],
+    }, true);
+    document.getElementById("sh-buyback-summary").innerHTML = `
+      <div>归并后方案数：<b>${fmt(bb.scheme_count)}</b> · 注销方案 <b>${fmt(bb.cancellation_schemes)}</b> 个 · 激励方案 <b>${fmt(bb.incentive_schemes)}</b> 个（不计入回报）</div>
+      <div>累计明确披露注销金额：<b>${bb.total_cancelled_amount_yi == null ? "不明（缺数不补 0）" : fmt(bb.total_cancelled_amount_yi) + " 亿元"}</b> · 注销股数 <b>${bb.total_cancelled_shares_yi_shares == null ? "—" : fmt(bb.total_cancelled_shares_yi_shares, 4) + " 亿股"}</b></div>
+      <div class="muted">${esc(bb.note || "")}</div>`;
+  }
+
+  function renderTsr(tsr) {
+    const box = document.getElementById("sh-tsr-result");
+    if (!tsr || tsr.tsr == null && tsr.tsr_reinvested == null) {
+      box.innerHTML = `<div class="tsr-kpi"><span class="l">区间回报</span><span class="v">${esc(tsr?.note || "无法计算")}</span></div>`;
+      return;
+    }
+    box.innerHTML = `
+      <div class="tsr-kpi"><span class="l">区间</span><span class="v" style="font-size:14px">${esc(tsr.start)} → ${esc(tsr.end)}</span></div>
+      <div class="tsr-kpi"><span class="l">分红复投总回报 TSR</span><span class="v" style="color:${tsr.tsr_reinvested >= 0 ? "#c0392b" : "#27ae60"}">${pct(tsr.tsr_reinvested)}</span></div>
+      <div class="tsr-kpi"><span class="l">年化</span><span class="v">${pct(tsr.cagr)}</span></div>
+      <div class="tsr-kpi"><span class="l">同期纯价格涨幅</span><span class="v">${pct(tsr.price_return)}</span></div>
+      <div class="tsr-kpi"><span class="l">1 股复投后股数</span><span class="v">${fmt(tsr.final_shares_after_reinvest, 4)}</span></div>`;
+  }
+
+  function renderTsrChart() {
+    const tsr = DATA.tsr || {};
+    const prices = DATA.prices || [];
+    const s = tsr.start, e = tsr.end;
+    if (!s || !e) return;
+    const bars = prices.filter((p) => p.trade_date >= s && p.trade_date <= e);
+    // 归一化净值曲线（价格）与含分红复投的近似净值
+    if (!bars.length) return;
+    const p0 = bars[0].close;
+    const priceNorm = bars.map((p) => ({ d: p.trade_date, v: p.close / p0 - 1 }));
+    chart("sh-tsr-chart").setOption({
+      tooltip: { trigger: "axis" },
+      legend: { data: ["股价累计涨幅", "分红复投 TSR（期末）"], top: 6 },
+      grid: baseGrid,
+      xAxis: { type: "category", data: priceNorm.map((p) => p.d), axisLabel: { rotate: 25 } },
+      yAxis: { type: "value", name: "累计回报率（%）", axisLabel: { formatter: (v) => (v * 100).toFixed(0) + "%" } },
+      series: [
+        { name: "股价累计涨幅", type: "line", data: priceNorm.map((p) => p.v), showSymbol: false, itemStyle: { color: "#888" } },
+        { name: "分红复投 TSR（期末）", type: "line", data: priceNorm.map((p, i) => i === priceNorm.length - 1 ? (tsr.tsr_reinvested ?? null) : null), itemStyle: { color: "#c0392b" }, symbolSize: 8 },
+      ],
+    }, true);
+  }
+
+  function renderRaising(r) {
+    const box = document.getElementById("sh-raising");
+    if (!r || !r.known) {
+      box.innerHTML = `<div class="sh-summary"><b>融资额不明</b>：${esc(r?.note || "数据源未覆盖，不写 0。")}</div>`;
+      return;
+    }
+    const items = (r.items || []).map((it) =>
+      `<span class="tag">${esc(it.raise_date)} ${esc(it.raise_type)} ${fmt(it.amount / 1e8)} 亿元</span>`
+    ).join("");
+    box.innerHTML = `
+      <div>累计净募资额：<b>${fmt(r.total_yi)} 亿元</b>（首发 + 增发 + 配股）</div>
+      <div>${items}</div>
+      <div class="muted">${esc(r.note || "")}</div>`;
+  }
+
+  function renderNarr(n) {
+    const box = document.getElementById("sh-narr-content");
+    if (!n || !n.available || !n.content) {
+      box.innerHTML = `<div class="empty-note">${esc(n?.note || "尚无叙述")}</div>`;
+      return;
+    }
+    const labels = {
+      financing: "从股市融资", cumulative_return: "累计股东回报",
+      future_commitments: "未来分红 / 回购承诺", forward_tsr: "未来回报率情景", one_liner: "一句话总结",
+    };
+    box.innerHTML = Object.entries(labels).map(([k, label]) =>
+      n.content[k] ? `<div class="narr-block"><b>${esc(label)}</b>${esc(n.content[k])}</div>` : ""
+    ).join("");
+  }
+
+  async function loadNarr(force) {
+    const status = document.getElementById("sh-narr-status");
+    const btn = document.getElementById("sh-narr-btn");
+    status.textContent = "生成中…"; btn.disabled = true;
+    try {
+      const n = await postJSON(`/api/stock/${encodeURIComponent(symbol)}/shareholder-narrative${force ? "?force=true" : ""}`);
+      renderNarr(n);
+      status.textContent = n.note || (n.from_cache ? "（缓存）" : "已生成");
+    } catch (e) {
+      status.textContent = "生成失败：" + (e.message || e);
+    } finally { btn.disabled = false; }
+  }
+
+  async function init() {
+    document.getElementById("sh-symbol").textContent = symbol;
+    try {
+      DATA = await getJSON(`/api/stock/${encodeURIComponent(symbol)}/shareholder-research`);
+      document.getElementById("sh-name").textContent = DATA.name || symbol;
+      renderHeadline(DATA.headline || {});
+      document.getElementById("sh-data-note").textContent = DATA.data_note || "";
+      renderHolderChart();
+      renderCountChart();
+      renderNbChart();
+      renderReturnChart();
+      renderTsr(DATA.tsr);
+      renderTsrChart();
+      renderRaising(DATA.equity_raising);
+      const sInput = document.getElementById("sh-tsr-start");
+      const eInput = document.getElementById("sh-tsr-end");
+      sInput.value = DATA.tsr_range?.start || "";
+      eInput.value = DATA.tsr_range?.end || "";
+      window.addEventListener("resize", () => Object.values(charts).forEach((c) => c.resize()));
+    } catch (e) {
+      document.getElementById("sh-name").textContent = "加载失败";
+      document.getElementById("sh-data-note").textContent = "股东研究数据加载失败：" + (e.message || e);
+      console.error(e);
+    }
+
+    document.getElementById("sh-holder-filter").addEventListener("input", renderHolderChart);
+    document.getElementById("sh-holder-metric").addEventListener("change", renderHolderChart);
+    document.getElementById("sh-tsr-btn").addEventListener("click", async () => {
+      const s = document.getElementById("sh-tsr-start").value;
+      const e = document.getElementById("sh-tsr-end").value;
+      if (!s || !e || s >= e) { document.getElementById("sh-tsr-result").textContent = "请选择有效的起止日期（起始早于结束）。"; return; }
+      try {
+        const r = await postJSON(`/api/stock/${encodeURIComponent(symbol)}/shareholder-research/tsr?start=${s}&end=${e}`, {});
+        DATA.tsr = r.tsr;
+        renderTsr(r.tsr);
+        renderTsrChart();
+      } catch (err) {
+        document.getElementById("sh-tsr-result").textContent = "计算失败：" + (err.message || err);
+      }
+    });
+    document.getElementById("sh-narr-btn").addEventListener("click", () => loadNarr(true));
+
+    try {
+      const n = await getJSON(`/api/stock/${encodeURIComponent(symbol)}/shareholder-narrative`);
+      if (n.available) renderNarr(n);
+    } catch (_) { /* 首屏只读缓存 */ }
+  }
+
+  init();
+})();

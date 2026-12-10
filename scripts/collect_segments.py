@@ -206,8 +206,105 @@ def build_payload_xiaomi(symbol: str) -> dict:
     }
 
 
+# 美的集团（000333）：新架构（2024 起）与旧架构（2021–2023）并存，跨架构不可直接同比
+_MIDEA_LABELS = {
+    "smart_home": "智能家居业务", "b2b_solution": "商业及工业解决方案",
+    "building_tech": "楼宇科技", "robotics": "机器人与自动化",
+    "industrial_tech": "工业技术", "other_b2b": "其他业务（B2B内）",
+    "other": "其他", "hvac": "暖通空调", "consumer_appliances": "消费电器",
+    "robotics_legacy": "机器人及自动化系统（旧架构）",
+    "total": "合计",
+}
+_MIDEA_ORDER = [
+    "smart_home", "building_tech", "robotics", "industrial_tech", "other_b2b", "other",
+    "hvac", "consumer_appliances", "robotics_legacy",
+]
+_MIDEA_ARCH_LABEL = {"new": "新架构（智能家居/商业及工业解决方案）", "old": "旧架构（暖通空调/消费电器）"}
+_MIDEA_BREAKS = {
+    "2024": "分部架构由「暖通空调/消费电器/机器人及自动化系统」改为「智能家居业务/商业及工业解决方案"
+            "（含楼宇科技、机器人与自动化、工业技术、其他业务）/其他」；2023 及以前为旧架构，跨断点不可直接比较。",
+    "2025": "2025 年报将 2024 年「新能源与工业技术」重述为「工业技术」，89.08 亿元调出至「其他业务」；"
+            "因此 2024 年报披露的工业技术 336.10 亿元与 2025 年报的 247.02 亿元口径不同，不是业务萎缩。",
+}
+
+
+def build_payload_midea(symbol: str) -> dict:
+    """美的集团：营业收入构成 + 10% 以上明细 → 分产品收入/成本/毛利率序列（单位千元）。"""
+    from fundamental.services.segment_extract_midea import collect_all_midea
+
+    code, _ = parse_symbol(symbol)
+    root = paths.project_root() / "data" / "archive" / "documents" / code
+    parsed = collect_all_midea(root, _YEARS)
+    years = parsed["years"]
+    source_url = "https://www.cninfo.com.cn/new/disclosure/stock?stockCode=" + code
+
+    series: dict[str, list[dict]] = {}
+    for seg in _MIDEA_ORDER + ["total"]:
+        points: list[dict] = []
+        for year in sorted(years):
+            data = years[year]
+            segs = data["segments"]
+            total_rev = data.get("total_revenue")
+            arch = data["arch"]
+            if seg == "total":
+                revenue, gross, margin, share, gshare = total_rev, None, None, 100.0, None
+            else:
+                rec = segs.get(seg)
+                if not rec:
+                    continue
+                revenue = rec["revenue"]
+                gross = rec["gross_profit"]
+                margin = rec["gross_margin"]
+                share = rec["revenue_share"]
+                gshare = rec["gross_share"]
+            if revenue is None or revenue <= 0:
+                continue
+            points.append({
+                "period": str(year), "value": revenue, "unit": "千元",
+                "gross_profit": gross, "gross_margin": margin,
+                "revenue_share": share, "gross_share": gshare,
+                "arch": arch, "arch_label": _MIDEA_ARCH_LABEL.get(arch, arch),
+                "is_merged": False,
+                "is_break": str(year) in _MIDEA_BREAKS,
+                "break_note": _MIDEA_BREAKS.get(str(year), ""),
+                "is_total": seg == "total",
+            })
+        if points:
+            series[f"{seg}_revenue"] = points
+
+    return {
+        "topic": _TOPIC, "symbol": symbol, "captured_at": _now(), "unit": "千元",
+        "caliber_note": (
+            "收入/营业成本/毛利率为年报「营业收入构成」与「占营业收入或营业利润 10% 以上的行业、产品、"
+            "地区、销售模式的情况」两张表的披露原值（单位千元）；毛利=收入−成本（代码算），"
+            "毛利率优先取年报披露值；收入占比取年报披露的「占营业收入比重」（分母为营业收入合计）。"
+            "毛利占比分母为当年可得分部毛利合计：旧架构年份（2021–2023）分产品表只覆盖制造业，"
+            "不含其他业务，故该口径下的毛利占比合计为制造业内部结构，与新架构年份不可直接比较。"
+            "「商业及工业解决方案」为汇总行，不参与叶子分部求和以免重复计算。"
+            "口径断点：2024 年报起分部架构变更（旧架构暖通空调/消费电器/机器人及自动化系统 → "
+            "新架构智能家居/商业及工业解决方案），2024 年报同时给出按新架构重述的 2023 年列"
+            "（智能家居 2,463.51、商业及工业解决方案 977.81、楼宇科技 259.14、机器人与自动化 310.53、"
+            "新能源与工业技术 278.74、其他业务 129.40、其他 279.05 亿元）；本序列不混用两种口径，"
+            "旧架构的「机器人、自动化系统及其他制造业」单列为 robotics_legacy，避免与新架构连线造成假暴跌。"
+            "2025 年报把 2024 年「新能源与工业技术」重述为「工业技术」并调出 89.08 亿元至「其他业务」。"
+            "跨断点年份不可直接同比。"
+            "2021 年报为英文版、无中文构成表，2021 年数据取 2022 年报上年列，仅收入与占比，无成本与毛利率。"
+            "年报不披露分产品经营利润/净利润，利润占比只能以毛利占比近似。"
+        ),
+        "segment_labels": _MIDEA_LABELS, "segment_order": _MIDEA_ORDER,
+        "methods": sorted({data["method"] for data in years.values()}),
+        "sources": [{"tier": "A", "name": f"{symbol} 历年年报营业收入构成与 10% 以上明细",
+                     "url": source_url, "covers": f"{min(years)}-{max(years)}",
+                     "confidence": "high"}] if years else [],
+        "series": series,
+        "note": "利润口径只到毛利（年报不披露分产品经营利润/净利润）；跨 2024 架构断点与 2025 重述不可直接同比。",
+    }
+
+
 def build_payload(symbol: str) -> dict:
     code, market = parse_symbol(symbol)
+    if code == "000333":
+        return build_payload_midea(symbol)
     if market in ("SH", "SZ"):
         return build_payload_cn(symbol)
     if code == "01810":
@@ -325,6 +422,11 @@ def import_payload(symbol: str, payload: dict) -> int:
                     "revenue_share": point.get("revenue_share"),
                     "gross_share": point.get("gross_share"),
                 }
+                # 跨架构血缘与口径断点字段（有则透传，无则不写，兼容既有标的）
+                for key in ("arch", "arch_label", "original_parts", "is_merged",
+                            "is_break", "break_note", "is_total"):
+                    if point.get(key) not in (None, "", False):
+                        extras[key] = point.get(key)
                 value = json.dumps({"revenue": point["value"], **extras}, ensure_ascii=False)
                 fact = ResearchFact(
                     stock_id=stock_id, topic=_TOPIC, metric=seg,
