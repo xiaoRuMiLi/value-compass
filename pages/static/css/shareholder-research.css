@@ -20,6 +20,10 @@
 .sh-turnover .exit { color: #27ae60; }
 .sh-summary { margin-top: 12px; font-size: 13px; line-height: 1.9; }
 .sh-summary .tag { display: inline-block; padding: 2px 8px; margin: 2px 4px 2px 0; background: #f0f3f7; border-radius: 10px; }
+.sh-return-total { padding: 14px 18px; border: 1px solid #e3e6ea; border-left: 4px solid #c0392b; border-radius: 8px; background: var(--panel-soft, #fafbfc); }
+.sh-return-total .rt-title { font-size: 13px; color: #666; }
+.sh-return-total .rt-figure { font-size: 30px; font-weight: 700; color: #c0392b; line-height: 1.4; }
+.sh-return-total .rt-sub { font-size: 12px; color: #888; line-height: 1.7; }
 .sh-status { font-size: 12px; color: #888; min-height: 18px; margin: 6px 0; }
 .sh-narr { line-height: 1.9; font-size: 14px; }
 .sh-narr .narr-block { margin: 10px 0; padding: 10px 14px; border-left: 3px solid #5a7fb8; background: var(--panel-soft, #fafbfc); }
@@ -30,3 +34,9 @@
 .sh-tsr-result .tsr-kpi .l { font-size: 12px; color: #888; }
 .empty-note { color: #999; font-size: 13px; padding: 12px; }
 .muted { color: #888; font-size: 12px; }
+.sh-div-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.sh-div-table th, .sh-div-table td { padding: 6px 10px; border-bottom: 1px solid #e8ebef; text-align: right; }
+.sh-div-table th:first-child, .sh-div-table td:first-child { text-align: left; }
+.sh-div-table th { color: #888; font-weight: 500; background: var(--panel-soft, #fafbfc); }
+.sh-div-table td.up { color: #c0392b; }
+.sh-div-table td.down { color: #27ae60; }

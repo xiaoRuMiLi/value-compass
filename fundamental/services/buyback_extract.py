@@ -18,8 +18,24 @@ from typing import Optional
 _NUM = r"([\d,]+(?:\.\d+)?)"
 
 _RE_ANNOUNCE_NO = re.compile(r"公告编号[：:]\s*([0-9\-]+)")
-_RE_TOTAL_SHARES = re.compile(rf"累计回购[^。；]{{0,40}}?股份数量为\s*{_NUM}\s*股")
-_RE_TOTAL_AMOUNT = re.compile(rf"支付的总金额为\s*{_NUM}\s*元")
+# 累计回购股数：两种常见写法——「累计回购股份数量为 X 股」（美的）与
+# 「累计回购股份 X 股 / 已累计回购股份 X 股」（五粮液 2026 回购）。
+# 用 search 取第一处「当月」数偏小；进展公告中真正的「累计」是「截至某日」那一处，
+# 由调用方按 as_of_date 归并取最新一份，这里取文本中第一处匹配即可。
+# 优先匹配「截至某日...已累计回购股份 X 股」的累计口径句（进展公告有两段：
+# 当月 + 截至某日累计，必须取后者）；退化到普通累计句。
+_RE_TOTAL_SHARES_ASOF = re.compile(
+    rf"截至[^。]{{0,40}}?已累计回购(?:公司)?股份(?:数量为)?\s*{_NUM}\s*股"
+)
+_RE_TOTAL_SHARES = re.compile(
+    rf"(?:已)?累计回购(?:公司)?股份(?:数量为)?\s*{_NUM}\s*股"
+)
+# 支付总金额：「支付的总金额为 X 元」（美的）与「已支付的总金额为人民币 X 元」（五粮液）。
+# 同样优先取「截至某日」那一段的累计金额。
+_RE_TOTAL_AMOUNT_ASOF = re.compile(
+    rf"截至[^。]{{0,120}}?已支付的总金额为(?:人民币)?\s*{_NUM}\s*元"
+)
+_RE_TOTAL_AMOUNT = re.compile(rf"(?:已)?支付的总金额为(?:人民币)?\s*{_NUM}\s*元")
 _RE_RATIO = re.compile(rf"占公司[^。；]{{0,12}}?总股本的\s*{_NUM}\s*%")
 _RE_MAX_PRICE = re.compile(rf"最高成交价为\s*{_NUM}\s*元")
 _RE_MIN_PRICE = re.compile(rf"最低成交价为\s*{_NUM}\s*元")
@@ -33,7 +49,11 @@ _RE_REMAINING_CANCEL = re.compile(rf"剩余回购股份数量为\s*{_NUM}\s*股"
 _RE_CANCEL_SHARES = re.compile(rf"(?:注销|拟注销)[^。；]{{0,30}}?股份数量为\s*{_NUM}\s*股")
 
 # 用途判定：注销优先（一份公告可能同时提到历史激励用途与变更后的注销用途）
-_RE_USE_CANCEL = re.compile(r"用于依法注销减少注册资本|依法注销减少注册资本|用于注销")
+# 注销用途：除常见「依法注销减少注册资本」外，五粮液 2026 方案写「用于减少注册资本」，
+# 法律含义相同（注销股本），必须纳入，否则注销金额会被漏掉。
+_RE_USE_CANCEL = re.compile(
+    r"用于依法注销减少注册资本|依法注销减少注册资本|用于注销|用于减少注册资本"
+)
 _RE_USE_INCENTIVE = re.compile(r"用于实施股权激励计划|员工持股计划")
 # 用途变更语义：一份进展公告常同时出现「原用途=激励」与「变更为注销」，
 # 直接 OR 会把两者都判真，必须识别变更方向才能得到最终用途。
@@ -97,8 +117,10 @@ def parse_buyback_text(text: str) -> BuybackExtract:
     out = BuybackExtract()
     normalized = re.sub(r"\s+", "", text)  # PDF 换行会把句子切断，去空白后再匹配
 
-    def grab(pattern: re.Pattern, attr: str, key: str) -> None:
-        m = pattern.search(normalized)
+    def grab(pattern: re.Pattern, attr: str, key: str,
+             prefer: re.Pattern | None = None) -> None:
+        # prefer：先试更明确的「截至某日累计」句，命中则用；否则回退到宽松句。
+        m = (prefer.search(normalized) if prefer else None) or pattern.search(normalized)
         if m:
             setattr(out, attr, _to_float(m.group(1)))
             q = _quote(normalized, m)
@@ -108,8 +130,8 @@ def parse_buyback_text(text: str) -> BuybackExtract:
     m = _RE_ANNOUNCE_NO.search(normalized)
     if m:
         out.announce_no = m.group(1)
-    grab(_RE_TOTAL_SHARES, "total_shares", "total_shares")
-    grab(_RE_TOTAL_AMOUNT, "total_amount", "total_amount")
+    grab(_RE_TOTAL_SHARES, "total_shares", "total_shares", prefer=_RE_TOTAL_SHARES_ASOF)
+    grab(_RE_TOTAL_AMOUNT, "total_amount", "total_amount", prefer=_RE_TOTAL_AMOUNT_ASOF)
     grab(_RE_RATIO, "ratio_of_total", "ratio_of_total")
     grab(_RE_MAX_PRICE, "max_price", "max_price")
     grab(_RE_MIN_PRICE, "min_price", "min_price")

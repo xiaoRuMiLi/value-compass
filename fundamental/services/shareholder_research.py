@@ -288,6 +288,37 @@ def dividend_amount_by_year(
     return out, unknown_dates
 
 
+def close_on_or_before(
+    price_by_date: dict[str, float], target: str, not_before: str | None = None
+) -> tuple[float | None, str | None]:
+    """取不晚于 target 的最近交易日收盘价；可设下界 not_before。"""
+    candidates = [
+        d for d in price_by_date
+        if d <= target and (not_before is None or d >= not_before)
+    ]
+    if not candidates:
+        return None, None
+    d = max(candidates)
+    return price_by_date[d], d
+
+
+def _shares_at_year_end(capital_rows: list[dict[str, Any]], year: str) -> tuple[float | None, str | None]:
+    """取该年末（变动日不晚于 YYYY-12-31）的最新一期总股本。
+
+    股本变动稀疏（如茅台 2014→2025 无变动），必须向后继承最近一期，不能因当年
+    无变动就留空；也不能拿未来股本倒推历史（会严重高估早期每股回报）。
+    """
+    cutoff = f"{year}-12-31"
+    applicable = [
+        r for r in capital_rows
+        if r.get("change_date") and str(r["change_date"]) <= cutoff and r.get("total_shares")
+    ]
+    if not applicable:
+        return None, None
+    latest = max(applicable, key=lambda r: str(r["change_date"]))
+    return float(latest["total_shares"]), str(latest["change_date"])
+
+
 def shareholder_return_summary(
     dividends: list[dict[str, Any]],
     capital_rows: list[dict[str, Any]],
@@ -295,12 +326,24 @@ def shareholder_return_summary(
     current_shares: float | None,
     latest_close: float | None,
     buyback_coverage: dict[int, dict[str, Any]] | None = None,
+    buyback_checked: bool = False,
+    year_end_prices: dict[str, tuple[float, str]] | None = None,
+    dividend_ex_prices: dict[str, tuple[float, str]] | None = None,
+    year_start_prices: dict[str, tuple[float, str]] | None = None,
 ) -> dict[str, Any]:
-    """分红总额与回购金额按年并列；派生「按当前股本折算的每股回报/股价回报率」。
+    """分红总额与回购金额按年并列；派生每股回报与回报率。
 
-    合计只用于这个派生口径：历年名义金额未折现、未复投，不等于年化收益率。
+    主口径「当期股息率」= 当年每股现金分红 ÷ 除权日收盘价（用户选定：分红发生
+    当时的股价）；「当期回报率」= 当年合计金额 ÷ 当期股本 ÷ 该参考价。
+    另提供年初/年末收盘价供图表叠加与对照。旧的「按当前股本/股价折算」字段
+    保留兼容，只表示历史累计回报相对今天市值的比例。
+
+    合计只用于派生口径：历年名义金额未折现、未复投，不等于年化收益率。
     注销是否真正生效仍以总股本变动为准，不由回购金额推断。
     """
+    year_end_prices = year_end_prices or {}
+    dividend_ex_prices = dividend_ex_prices or {}
+    year_start_prices = year_start_prices or {}
     div_ccys = {
         d.get("currency") for d in dividends
         if d.get("ex_date") and d.get("cash_per_share") and d.get("currency")
@@ -351,23 +394,69 @@ def shareholder_return_summary(
                 status = "checked_no_buyback"
             elif cov.get("parse_failed"):
                 status = "incomplete"
+        elif bb_amt is None and buyback_checked:
+            # A 股：已对该股跑过巨潮回购公告全量采集（关键词「回购」，覆盖历年），
+            # 该分红年份无任何回购方案/注销记录 → 已核查确认当年无回购注销，
+            # 金额记 0 并参与合计。未采集过的股票绝不走这里（缺数仍留 None）。
+            bb_amt = 0.0
+            status = "checked_no_buyback"
         combined = (
             round(div_amt + bb_amt, 2)
             if div_amt is not None and bb_amt is not None else None
         )
-        # 鼠标停留时的「当前回报率」：该年合计金额 ÷ 当前总股本（不是当年股本）。
+        # 旧口径（保留兼容）：该年合计金额 ÷ 末期总股本 ÷ 末期股价。
         per_share_now = combined / current_shares if combined is not None and current_shares else None
+        # 当期股本（变动日不晚于该年末的最近一期）
+        period_shares, shares_date = _shares_at_year_end(capital_rows, y)
+        per_share_period = combined / period_shares if combined is not None and period_shares else None
+        # 三个价格时点：除权日（主口径）、年末收盘（对照）、年初收盘（对照）
+        ex = dividend_ex_prices.get(y)
+        ex_close, ex_date = (ex[0], ex[1]) if ex else (None, None)
+        ye = year_end_prices.get(y)
+        year_end_close, year_end_date = (ye[0], ye[1]) if ye else (None, None)
+        ys = year_start_prices.get(y)
+        year_start_close, year_start_date = (ys[0], ys[1]) if ys else (None, None)
+        # 股息率 = 当年每股分红 ÷ 除权日收盘价（分红发生当时的股价）
+        dps = d.get("dividend_per_share")
+        dividend_yield = (
+            round(dps / ex_close, 6)
+            if dps is not None and ex_close else None
+        )
+        # 当期回报率 = 合计每股回报 ÷ 除权日价（无分红年份退化为年末收盘价）
+        ref_close, ref_date = (ex_close, ex_date) if ex_close else (year_end_close, year_end_date)
         rows.append({
             "year": y,
-            "dividend_per_share": d.get("dividend_per_share"),
+            "dividend_per_share": dps,
             "dividend_amount": div_amt,
             "buyback_amount": round(bb_amt, 2) if bb_amt is not None else None,
             "combined_amount": combined,
             "buyback_status": status,
+            # 旧字段：末期口径，勿再用于展示
             "combined_per_share_current": round(per_share_now, 4) if per_share_now is not None else None,
             "yield_on_current_price": (
                 round(per_share_now / latest_close, 6)
                 if per_share_now is not None and latest_close else None
+            ),
+            # 当期股本
+            "period_shares": period_shares,
+            "period_shares_date": shares_date,
+            # 价格：除权日（主口径）/ 年末 / 年初
+            "ex_date_close": ex_close,
+            "ex_date": ex_date,
+            "year_end_close": year_end_close,
+            "year_end_date": year_end_date,
+            "year_start_close": year_start_close,
+            "year_start_date": year_start_date,
+            "ref_close": ref_close,
+            "ref_close_date": ref_date,
+            # 旧字段名保留（= 年末收盘价），兼容旧缓存
+            "period_close": year_end_close,
+            "period_close_date": year_end_date,
+            "combined_per_share": round(per_share_period, 4) if per_share_period is not None else None,
+            "dividend_yield": dividend_yield,
+            "yield_on_period_price": (
+                round(per_share_period / ref_close, 6)
+                if per_share_period is not None and ref_close else None
             ),
             "amount_complete": bool(d.get("amount_complete", True)),
         })
@@ -419,13 +508,17 @@ def shareholder_return_summary(
         "note": (
             "分红总金额 = 每年每股现金 × 除权日当时总股本；回购金额按交易日相加"
             "（港股逐日披露）/ 按方案归并取注销金额（A 股）。"
-            "有翌日披露报表但 II 部「合共」为空的年份记 0（已核查无回购）；"
-            "完全查不到报表的年份留空，不补 0。"
+            + ("A 股已跑过巨潮回购公告全量采集，无回购方案的年份记 0（已核查无回购）；"
+               if buyback_checked else
+               "A 股尚未采集回购公告，无回购数据的年份留空不补 0（需先跑 collect_buybacks.py）；")
+            + "港股有翌日披露报表但 II 部「合共」为空的年份记 0；完全查不到报表的年份留空。"
             + (f"合计与每股回报只取两套数据都有数的 {len(common)} 个年份（{min(r['year'] for r in common)}–"
                f"{max(r['year'] for r in common)}），{len(excluded)} 个单侧缺数年份未计入"
                f"（如 {'、'.join(excluded[:5])}），不把无披露年份当成零回购。" if common else "")
-            + "合计为历年名义金额，未折现、未复投；按当前股本折算的每股回报除以当前股价"
-            "得到的是累计回报对当前股价的比例，不是年化收益率。"
+            + "合计为历年名义金额，未折现、未复投；「当期股息率」= 当年每股分红 ÷ 除权日收盘价；"
+            "「当期回报率」= 当年合计 ÷ 当期股本（变动日不晚于该年末的最近一期、向后继承）"
+            "÷ 参考股价（有分红用除权日收盘价，无分红用年末收盘价），非年化收益率；"
+            "股本或股价无当期数据时留空不补 0。年内股价走势与年初/年末收盘价单独列出供对照。"
             "回购是否真正注销仍以总股本变动为准。"
             + (f" {len(unknown)} 个除权日无当时股本，相关年份金额留空不补 0。" if unknown else "")
         ),
@@ -604,6 +697,7 @@ def compute_tsr(
     # 复投：持有 1 股起，遇除权日现金分红按当日收盘价折算增持
     shares = 1.0
     cash_dividend = 0.0
+    div_events: list[dict[str, Any]] = []
     for div in dividends:
         ex = div.get("ex_date")
         cps = div.get("cash_per_share")
@@ -611,6 +705,7 @@ def compute_tsr(
             continue
         # 除权日若非交易日，用最近的前一交易日收盘价
         px = price_by_date.get(ex)
+        ex_is_trading = px is not None
         if px is None:
             earlier = [d for d in price_by_date if start_d <= d <= ex]
             px = price_by_date[earlier[-1]] if earlier else None
@@ -619,8 +714,50 @@ def compute_tsr(
         cash = shares * cps
         cash_dividend += cash
         shares += cash / px
+        div_events.append({
+            "ex_date": ex, "dps": float(cps), "price": float(px),
+            "price_date": ex if ex_is_trading else (earlier[-1] if earlier else ex),
+            "shares_before": shares - (cash / px), "cash_received": cash,
+        })
+
+    # 各年份股息率：当年每股现金分红 / 当期股价（该年末收盘价，与「当期回报率」口径一致）。
+    # 股息率是每股口径，不含复投股数增长；「总体收到分红」另给复投现金口径。
+    year_end_px: dict[str, tuple[float, str]] = {}
+    for d in dates:
+        year_end_px[d[:4]] = (price_by_date[d], d)
+    dps_by_year: dict[str, float] = {}
+    for ev in div_events:
+        y = ev["ex_date"][:4]
+        dps_by_year[y] = dps_by_year.get(y, 0.0) + ev["dps"]
+    dividend_yields: list[dict[str, Any]] = []
+    for y in sorted(dps_by_year):
+        yep = year_end_px.get(y)
+        y_px, y_px_date = (yep[0], yep[1]) if yep else (None, None)
+        dps = round(dps_by_year[y], 6)
+        dividend_yields.append({
+            "year": y,
+            "cash_per_share": dps,
+            "price": round(y_px, 4) if y_px else None,
+            "price_date": y_px_date,
+            "dividend_yield": round(dps / y_px, 6) if y_px else None,
+        })
     final_value = shares * p1
     tsr = final_value / p0 - 1.0
+    # 逐日累计复投净值曲线：每个交易日的「持有市值 / 期初投入 - 1」。
+    # 分红事件按其复投价对应交易日（price_date）生效，保证曲线末点与 tsr_reinvested 完全一致。
+    tsr_curve: list[dict[str, Any]] = []
+    events_by_date = sorted(div_events, key=lambda e: e["price_date"])
+    ev_i = 0
+    curve_shares = 1.0
+    for d in dates:
+        while ev_i < len(events_by_date) and events_by_date[ev_i]["price_date"] <= d:
+            ev = events_by_date[ev_i]
+            curve_shares += ev["shares_before"] * ev["dps"] / ev["price"]
+            ev_i += 1
+        tsr_curve.append({
+            "date": d,
+            "value": round(curve_shares * price_by_date[d] / p0 - 1.0, 6),
+        })
     days = (date.fromisoformat(end_d) - date.fromisoformat(start_d)).days
     years = days / 365.25
     cagr = (1 + tsr) ** (1 / years) - 1 if years > 0 and tsr > -1 else None
@@ -632,7 +769,16 @@ def compute_tsr(
         "cagr": round(cagr, 6) if cagr is not None else None,
         "cumulative_cash_dividend_per_initial_share": round(cash_dividend, 4),
         "final_shares_after_reinvest": round(shares, 6),
-        "note": "TSR = 分红按除权日收盘价复投后的期末市值 / 期初投入 - 1；回购注销为现金回报以外的口径，不重复计入复投。",
+        "dividend_events": div_events,
+        "dividend_yields": dividend_yields,
+        "tsr_curve": tsr_curve,
+        "total_dps": round(sum(dps_by_year.values()), 6) if dps_by_year else None,
+        "note": (
+            "TSR = 分红按除权日收盘价复投后的期末市值 / 期初投入 - 1；回购注销为现金回报以外的口径，不重复计入复投。"
+            "「区间累计收到分红」按每期初 1 股、复投后股数增长计（真实到账现金）；"
+            "「每股分红合计」是每股口径不乘股数。各年股息率 = 当年每股分红 ÷ 该年最后交易日收盘价（不含复投）。"
+            "红线为逐日累计复投收益率，除权日因分红再投入而跳升。"
+        ),
     }
 
 
@@ -890,6 +1036,36 @@ def headline(conn, stock_id: int, symbol: str, market_value: float | None) -> di
 
 # ---------- 主入口 ----------
 
+def shareholder_commitments(conn, stock_id: int) -> dict[str, Any]:
+    """读取从财报原文抽取的分红/回购承诺，供 LLM 叙述使用。
+
+    只做读取和结构化，不改写原文；commitment（未来承诺）与 observed（已实施历史）分开，
+    这样 LLM 不会把「已实施的分红」说成「未来承诺」，也不会把「规划」说成「已兑现」。
+    """
+    has = conn.execute(
+        "select 1 from sqlite_master where type='table' and name='research_facts'"
+    ).fetchone()
+    if not has:
+        return {"commitments": [], "observed": [], "note": "承诺事实表不存在"}
+    rows = _rows(
+        conn,
+        "select period, metric, scenario, quote, source_name, source_url, captured_at "
+        "from research_facts where stock_id=? and topic='shareholder_commitment' "
+        "order by period desc, scenario, metric",
+        (stock_id,),
+    )
+    commitments = [r for r in rows if r.get("scenario") == "commitment"]
+    observed = [r for r in rows if r.get("scenario") == "observed"]
+    return {
+        "commitments": commitments,
+        "observed": observed,
+        "note": (
+            "承诺/政策原文由财报 PDF 抽取，未改写；commitment 为未来规划/预案/尚需批准事项，"
+            "observed 为已实施历史。原文措辞即为准，不得外推为确定性承诺。"
+        ),
+    }
+
+
 def build_shareholder_research(symbol: str, start: str | None = None, end: str | None = None) -> dict[str, Any]:
     conn = db.connect()
     try:
@@ -906,7 +1082,28 @@ def build_shareholder_research(symbol: str, start: str | None = None, end: str |
             market_value = total_shares * float(last_px_row[0])
 
         prices = price_series(conn, stock_id)
+        # 三个价格时点：年末收盘（柱状图叠加走势）、年初收盘（对照）、除权日收盘（股息率主口径）。
+        year_end_prices: dict[str, tuple[float, str]] = {}
+        year_start_prices: dict[str, tuple[float, str]] = {}
+        for pr in prices:
+            td = str(pr.get("trade_date") or "")
+            if td and pr.get("close"):
+                year_end_prices[td[:4]] = (float(pr["close"]), td)
+                year_start_prices.setdefault(td[:4], (float(pr["close"]), td))
+        price_by_date = {
+            str(pr["trade_date"]): float(pr["close"])
+            for pr in prices if pr.get("trade_date") and pr.get("close")
+        }
         divs = dividend_series(conn, stock_id)
+        # 除权日收盘价：除权日若非交易日，取不晚于该日的最近交易日。
+        dividend_ex_prices: dict[str, tuple[float, str]] = {}
+        for d in divs:
+            ex = str(d.get("ex_date") or "")[:10]
+            if not ex:
+                continue
+            px, px_date = close_on_or_before(price_by_date, ex)
+            if px:
+                dividend_ex_prices[ex[:4]] = (px, px_date or ex)
         # 默认 TSR 区间：近 5 年
         s = start or (f"{date.today().year - 5}-01-01")
         e = end or date.today().isoformat()
@@ -924,6 +1121,15 @@ def build_shareholder_research(symbol: str, start: str | None = None, end: str |
             (stock_id,),
         ) if has_coverage else []
         coverage = {int(r["year"]): r for r in coverage_rows} if is_hk else {}
+        # A 股：是否已跑过巨潮回购公告采集。采过才把「无回购年份」当 0，
+        # 否则那些年份只是没采数据，不能伪装成零回购。
+        bb_checked = False
+        if not is_hk:
+            bb_checked = bool(
+                conn.execute(
+                    "select 1 from buyback_records where stock_id=? limit 1", (stock_id,)
+                ).fetchone()
+            )
 
         return {
             "symbol": symbol, "code": code, "name": name,
@@ -938,11 +1144,16 @@ def build_shareholder_research(symbol: str, start: str | None = None, end: str |
             "share_capital": capital,
             "dividends": divs,
             "equity_raising": equity_raising_summary(conn, stock_id, is_hk),
+            "commitments": shareholder_commitments(conn, stock_id),
             "prices": prices,
             "annual_returns": shareholder_return_summary(
                 divs, capital.get("rows") or [], buyback, total_shares,
                 float(last_px_row[0]) if last_px_row and last_px_row[0] else None,
                 buyback_coverage=coverage,
+                buyback_checked=bb_checked,
+                year_end_prices=year_end_prices,
+                dividend_ex_prices=dividend_ex_prices,
+                year_start_prices=year_start_prices,
             ),
             "tsr": compute_tsr(prices, divs, s, e, splits=capital.get("splits")),
             "tsr_range": {"start": s, "end": e},

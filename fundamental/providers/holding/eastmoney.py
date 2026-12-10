@@ -22,6 +22,10 @@ _REPORT_HOLDER_NUM = "RPT_F10_EH_HOLDERNUM"
 # change_reason 含「购回股份」即回购；总股本逐期下降即注销生效。
 # 港股不披露十大股东/股东户数，股本变动是回购注销的硬证据。
 _REPORT_HK_EQUITY = "RPT_HKF10_INFO_EQUITY"
+# A 股股本变动（东财 F10 权益变动报表）。实测五粮液可取 42 条（1998 上市前 ~ 2025），
+# 覆盖历次送转/增发/配股的股本跳变，日期与分红除权日对齐，
+# 用于「分红总金额 = 每股现金 × 除权日当时总股本」取当时股本。
+_REPORT_A_EQUITY = "RPT_F10_EH_EQUITY"
 # 港股通（南向）个股持股。底层是港交所 CCASS 参与者持股，免费接口只保留近端约两年。
 # MUTUAL_TYPE 002（港股通沪）与 004（港股通深）返回的是同一份合并持股数，
 # 必须按交易日去重，绝不能相加（否则翻倍）。
@@ -261,6 +265,41 @@ class EastmoneyHoldingProvider:
                 "total_shares_ratio": to_float(row.get("TOTALSHARES_RATIO")),
                 "free_shares_ratio": to_float(row.get("FREESHARES_RATIO")),
                 "org_type": (str(row.get("ORG_TYPE") or "") or None),
+            })
+        return results
+
+    def fetch_a_share_capital_history(
+        self, symbol: str, start: str | None = None, end: str | None = None
+    ) -> list[dict]:
+        """A 股股本变动历年序列（东财 F10 权益变动 RPT_F10_EH_EQUITY）。
+
+        与港股股本变动分开：A 股用「权益变动」报表，字段 END_DATE/CHANGE_REASON/
+        TOTAL_SHARES，覆盖上市以来历次送转/增发/配股。除权日当时的总股本是
+        「分红总金额 = 每股现金 × 当时股本」的必备输入；不能用最新股本倒推。
+
+        归属日期用 END_DATE（股本变动生效日），notice_date 也用它兜底：
+        该报表不提供独立公告日，UNIQUE(stock_id, notice_date, change_date) 需要非空。
+        """
+        code, market = parse_symbol(symbol)
+        if market.value == "HK":
+            return []
+        secucode = f"{code}.{market.value}"
+        results: list[dict] = []
+        for row in self._fetch_dc_pages(_REPORT_A_EQUITY, secucode, "END_DATE"):
+            change_date = (str(row.get("END_DATE") or "") or "")[:10]
+            if not change_date:
+                continue
+            if start and change_date < start:
+                continue
+            if end and change_date > end:
+                continue
+            results.append({
+                "notice_date": change_date,
+                "change_date": change_date,
+                "total_shares": to_float(row.get("TOTAL_SHARES")),
+                "hk_shares": None,
+                "unhk_shares": None,
+                "change_reason": (str(row.get("CHANGE_REASON") or "") or None),
             })
         return results
 

@@ -347,7 +347,7 @@
     if (noteEl) {
       noteEl.textContent = isHk
         ? `分红总金额 = 每股现金（港元）× 除权日当时总股本；回购金额取港交所「翌日披露报表」逐日数据，按交易日去重后按年相加（${ccyUnit}）。两套金额并列展示；合计与每股回报只取两边都有数的年份，注销是否生效以总股本变动为准（见上方面板）。`
-        : "分红总金额 = 每股现金（元）× 除权日当时总股本；回购注销金额按方案归并后只取明确披露的注销金额（亿元）。两套金额并列展示；合计与每股回报只取两边都有数的年份。";
+        : "分红总金额 = 每股现金（元）× 除权日当时总股本；回购注销金额按方案归并后只取明确披露的注销金额（亿元）。两套金额并列展示；合计与每股回报只取两边都有数的年份。紫线为各年末收盘价（右轴）；当期股息率 = 每股分红 ÷ 除权日收盘价。";
     }
 
     // 金额折算在后端完成（按除权日股本），前端只做展示。
@@ -376,10 +376,18 @@
       if (!p) return "";
       const y = String(p.axisValue ?? p.name ?? "");
       const r = rows.find((v) => String(v.year) === y) || {};
-      const sharesTag = cur.shares == null ? "当前股本不明" : `当前股本 ${fmt(cur.shares / 1e8, 2)} 亿股`;
-      const per = r.combined_per_share_current == null
-        ? "—" : fmt(r.combined_per_share_current, 3) + " " + shareUnit + "/股";
-      const yld = r.yield_on_current_price == null ? "—" : pct(r.yield_on_current_price);
+      // 主口径：股息率 = 每股分红 ÷ 除权日收盘价；回报率 = 合计每股 ÷ 参考价
+      const per = r.combined_per_share == null
+        ? "—" : fmt(r.combined_per_share, 3) + " " + shareUnit + "/股";
+      const divYld = r.dividend_yield == null ? "—" : pct(r.dividend_yield);
+      const yld = r.yield_on_period_price == null ? "—" : pct(r.yield_on_period_price);
+      const shTxt = r.period_shares == null ? "股本不明"
+        : `${fmt(r.period_shares / 1e8, 2)} 亿股` +
+          (r.period_shares_date ? `（${esc(r.period_shares_date)}）` : "");
+      const pxLine = (label, v, d) =>
+        v == null ? `<div>${label}：—</div>`
+          : `<div>${label}：${fmt(v)} ${shareUnit}${d ? `（${esc(d)}）` : ""}</div>`;
+      const refTxt = r.ex_date_close != null ? "除权日收盘价" : "年末收盘价（无分红）";
       return `<div style="font-weight:600;margin-bottom:4px">${esc(y)} 年</div>` +
         `<div>每股现金分红：${r.dividend_per_share == null ? "—" : fmt(r.dividend_per_share, 3) + " " + shareUnit}</div>` +
         `<div>分红总额：${amtYi(r.dividend_amount)}</div>` +
@@ -388,19 +396,32 @@
           : r.buyback_status === "no_disclosure" ? "（无披露记录）" : "") + `</div>` +
         `<div>合计：${amtYi(r.combined_amount)}</div>` +
         `<div style="border-top:1px solid #ddd;margin-top:4px;padding-top:4px">` +
-        `当前回报率（合计 ÷ 总股本，${sharesTag}）：<b>${per}</b></div>` +
-        (cur.price != null && r.yield_on_current_price != null
-          ? `<div>占当前股价 ${fmt(cur.price)} ${shareUnit}：<b>${yld}</b></div>` : "");
+        pxLine("年初收盘价", r.year_start_close, r.year_start_date) +
+        pxLine("年末收盘价", r.year_end_close, r.year_end_date) +
+        pxLine("除权日收盘价", r.ex_date_close, r.ex_date) +
+        (cur.price != null ? `<div>当前股价：${fmt(cur.price)} ${shareUnit}` +
+          `${(DATA.headline || {}).latest_close_date ? `（${esc(DATA.headline.latest_close_date)}）` : ""}</div>` : "") +
+        `<div style="margin-top:3px">当期股本 ${shTxt}</div>` +
+        `<div>当期每股回报：<b>${per}</b></div>` +
+        `<div>当期股息率（每股分红 ÷ 除权日收盘价）：<b>${divYld}</b></div>` +
+        `<div>当期回报率（合计每股 ÷ ${refTxt} ${r.ref_close == null ? "—" : fmt(r.ref_close)}）：<b>${yld}</b></div>` +
+        `</div>`;
     };
+    const priceName = `年末收盘价（${shareUnit}）`;
     chart("sh-return-chart").setOption({
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: tooltipHtml },
-      legend: { data: [divAmtName, barName], top: 6 },
-      grid: baseGrid,
+      legend: { data: [divAmtName, barName, priceName], top: 6 },
+      grid: { ...baseGrid, right: 78 },
       xAxis: { type: "category", data: years },
-      yAxis: { type: "value", name: `金额（${ccyUnit}）` },
+      yAxis: [
+        { type: "value", name: `金额（${ccyUnit}）` },
+        { type: "value", name: `股价（${shareUnit}）`, position: "right", splitLine: { show: false } },
+      ],
       series: [
         { name: divAmtName, type: "bar", data: rows.map((r) => r.dividend_amount == null ? null : r.dividend_amount / 1e8), itemStyle: { color: "#3f8f9e" } },
         { name: barName, type: "bar", data: rows.map((r) => r.buyback_amount == null ? null : r.buyback_amount / 1e8), itemStyle: { color: "#c0392b" } },
+        { name: priceName, type: "line", yAxisIndex: 1, data: rows.map((r) => r.year_end_close ?? null),
+          smooth: false, symbol: "circle", symbolSize: 5, lineStyle: { color: "#8e6bb5", width: 2 }, itemStyle: { color: "#8e6bb5" } },
       ],
     }, true);
 
@@ -429,16 +450,55 @@
 
   function renderTsr(tsr) {
     const box = document.getElementById("sh-tsr-result");
+    const ccy = (DATA.annual_returns || {}).currency || (DATA.buyback || {}).currency || "CNY";
+    const unit = ccy === "HKD" ? "港元" : ccy === "USD" ? "美元" : "元";
     if (!tsr || tsr.tsr == null && tsr.tsr_reinvested == null) {
       box.innerHTML = `<div class="tsr-kpi"><span class="l">区间回报</span><span class="v">${esc(tsr?.note || "无法计算")}</span></div>`;
+      renderDividendDetail(null);
       return;
     }
+    const cash = tsr.cumulative_cash_dividend_per_initial_share;
     box.innerHTML = `
       <div class="tsr-kpi"><span class="l">区间</span><span class="v" style="font-size:14px">${esc(tsr.start)} → ${esc(tsr.end)}</span></div>
       <div class="tsr-kpi"><span class="l">分红复投总回报 TSR</span><span class="v" style="color:${tsr.tsr_reinvested >= 0 ? "#c0392b" : "#27ae60"}">${pct(tsr.tsr_reinvested)}</span></div>
       <div class="tsr-kpi"><span class="l">年化</span><span class="v">${pct(tsr.cagr)}</span></div>
       <div class="tsr-kpi"><span class="l">同期纯价格涨幅</span><span class="v">${pct(tsr.price_return)}</span></div>
+      <div class="tsr-kpi"><span class="l">区间累计收到分红（每期初1股）</span><span class="v">${cash == null ? "—" : fmt(cash, 3) + " " + unit}</span></div>
+      <div class="tsr-kpi"><span class="l">每股分红合计（不复投）</span><span class="v">${tsr.total_dps == null ? "—" : fmt(tsr.total_dps, 3) + " " + unit}</span></div>
       <div class="tsr-kpi"><span class="l">1 股复投后股数</span><span class="v">${fmt(tsr.final_shares_after_reinvest, 4)}</span></div>`;
+    renderDividendDetail(tsr);
+  }
+
+  function renderDividendDetail(tsr) {
+    const box = document.getElementById("sh-dividend-detail");
+    if (!box) return;
+    const ccy = (DATA.annual_returns || {}).currency || (DATA.buyback || {}).currency || "CNY";
+    const unit = ccy === "HKD" ? "港元" : ccy === "USD" ? "美元" : "元";
+    const ys = Array.isArray(tsr?.dividend_yields) ? tsr.dividend_yields : [];
+    if (!ys.length) {
+      box.innerHTML = `<div class="empty-note">选定区间内无现金分红记录。</div>`;
+      return;
+    }
+    const events = Array.isArray(tsr.dividend_events) ? tsr.dividend_events : [];
+    const rows = ys.map((r) => {
+      const evs = events.filter((e) => String(e.ex_date).slice(0, 4) === r.year);
+      const dates = evs.map((e) => e.ex_date).join("、");
+      const yld = r.dividend_yield;
+      const cls = yld == null ? "" : yld >= 0 ? "up" : "down";
+      return `<tr>` +
+        `<td>${esc(r.year)}</td>` +
+        `<td>${r.cash_per_share == null ? "—" : fmt(r.cash_per_share, 4)}</td>` +
+        `<td>${r.price == null ? "—" : fmt(r.price, 2) + (r.price_date ? `（${esc(r.price_date)}）` : "")}</td>` +
+        `<td class="${cls}"><b>${yld == null ? "—" : pct(yld)}</b></td>` +
+        `<td>${evs.length} 次${dates ? `（${esc(dates)}）` : ""}</td>` +
+        `</tr>`;
+    }).join("");
+    box.innerHTML =
+      `<div style="font-weight:600;margin-bottom:2px">各年份股息率（每股分红 ÷ 该年最后交易日收盘价）</div>` +
+      `<div class="muted">股息率为每股口径、不含复投；下方「区间累计收到分红」按复投后实际到账现金计，故大于每股合计。单位：${unit}</div>` +
+      `<table class="sh-div-table"><thead><tr>` +
+      `<th>年份</th><th>每股分红</th><th>当期股价</th><th>股息率</th><th>除权次数</th>` +
+      `</tr></thead><tbody>${rows}</tbody></table>`;
   }
 
   function renderTsrChart() {
@@ -452,25 +512,59 @@
       return;
     }
     const bars = prices.filter((p) => p.trade_date >= s && p.trade_date <= e);
-    // 归一化净值曲线（价格）与含分红复投的近似净值
+    // 归一化净值曲线（价格）与含分红复投的净值曲线
     if (!bars.length) return;
+    const ccy = (DATA.annual_returns || {}).currency || (DATA.buyback || {}).currency || "CNY";
+    const pxUnit = ccy === "HKD" ? " 港元" : ccy === "USD" ? " 美元" : " 元";
     const p0 = bars[0].close;
     const priceNorm = bars.map((p) => ({ d: p.trade_date, v: p.close / p0 - 1 }));
+    // 逐日累计复投收益率：后端按除权日再投入计算，按日期对齐到价格轴
+    const curveMap = {};
+    (Array.isArray(tsr.tsr_curve) ? tsr.tsr_curve : []).forEach((pt) => { curveMap[pt.date] = pt.value; });
+    const tsrLine = bars.map((p) => curveMap[p.trade_date] ?? null);
     chart("sh-tsr-chart").setOption({
-      tooltip: { trigger: "axis" },
-      legend: { data: ["股价累计涨幅", "分红复投 TSR（期末）"], top: 6 },
+      tooltip: {
+        trigger: "axis",
+        formatter: (params) => {
+          const arr = Array.isArray(params) ? params : [params];
+          if (!arr.length) return "";
+          const d = arr[0].axisValue;
+          const bar = bars.find((b) => b.trade_date === d);
+          const px = bar ? fmt(bar.close) + pxUnit : "—";
+          return `<div style="font-weight:600;margin-bottom:4px">${esc(d)}</div>` +
+            arr.map((p) => `<div>${p.marker}${esc(p.seriesName)}：<b>${pct(p.value)}</b></div>`).join("") +
+            `<div>当日收盘价：${px}</div>`;
+        },
+      },
+      legend: { data: ["股价累计涨幅", "分红复投 TSR"], top: 6 },
       grid: baseGrid,
       xAxis: { type: "category", data: priceNorm.map((p) => p.d), axisLabel: { rotate: 25 } },
       yAxis: { type: "value", name: "累计回报率（%）", axisLabel: { formatter: (v) => (v * 100).toFixed(0) + "%" } },
       series: [
         { name: "股价累计涨幅", type: "line", data: priceNorm.map((p) => p.v), showSymbol: false, itemStyle: { color: "#888" } },
-        { name: "分红复投 TSR（期末）", type: "line", data: priceNorm.map((p, i) => i === priceNorm.length - 1 ? (tsr.tsr_reinvested ?? null) : null), itemStyle: { color: "#c0392b" }, symbolSize: 8 },
+        { name: "分红复投 TSR", type: "line", data: tsrLine, showSymbol: false, itemStyle: { color: "#c0392b" } },
       ],
     }, true);
   }
 
-  function renderRaising(r) {
+  function renderRaising(r, ar) {
     const box = document.getElementById("sh-raising");
+    // 累计股东回报（上市以来分红 + 回购注销）：与融资额对照的核心数字，必须单独突出。
+    // 数据已由后端 totals 聚合；缺数写「不明」，绝不写 0。
+    const tot = (ar || {}).totals || {};
+    const ccy = (ar || {}).currency || "CNY";
+    const yiUnit = ccy === "HKD" ? "亿港元" : ccy === "USD" ? "亿美元" : "亿元";
+    const yiAmt = (v) => v == null ? "不明" : fmt(v / 1e8, 2) + " " + yiUnit;
+    const covered = tot.common_start && tot.common_end
+      ? `${tot.common_start}–${tot.common_end}` : "—";
+    const returnLine =
+      `<div class="sh-return-total">` +
+      `<div class="rt-title">上市以来累计股东回报（分红 + 回购注销）</div>` +
+      `<div class="rt-figure">${yiAmt(tot.combined_amount)}</div>` +
+      `<div class="rt-sub">分红 ${yiAmt(tot.dividend_amount)} ＋ 回购注销 ${yiAmt(tot.buyback_amount)}` +
+      ` · 可双口径对照年份 ${covered}（${fmt(tot.common_years_count, 0)} 年）` +
+      (tot.buyback_years_count ? ` · 回购披露 ${fmt(tot.buyback_years_count, 0)} 年（${tot.buyback_first_year}–${tot.buyback_last_year}）` : "") +
+      `</div></div>`;
     if (!r || !r.known) {
       const checks = r?.checks || [];
       const detail = checks.length
@@ -479,15 +573,19 @@
             (c.sample ? `：${esc((c.sample.title || "").slice(0, 70))}` : "")
           ).join("<br/>") + "</div>"
         : "";
-      box.innerHTML = `<div class="sh-summary"><b>${r?.checked ? "已核查：未见可量化股权融资" : "融资额不明"}</b>：` +
+      box.innerHTML = returnLine +
+        `<div style="margin-top:10px"><b>从股市融资</b>：${r?.checked ? "已核查：未见可量化股权融资" : "融资额不明"}：` +
         `${esc(r?.note || "数据源未覆盖，不写 0。")}</div>` + detail;
       return;
     }
     const items = (r.items || []).map((it) =>
-      `<span class="tag">${esc(it.raise_date)} ${esc(it.raise_type)} ${fmt(it.amount / 1e8)} 亿元</span>`
+      `<span class="tag">${esc(it.raise_date)} ${esc(it.raise_type)} ${fmt(it.amount / 1e8)} ${yiUnit}</span>`
     ).join("");
-    box.innerHTML = `
-      <div>累计净募资额：<b>${fmt(r.total_yi)} 亿元</b>（首发 + 增发 + 配股）</div>
+    const ratio = r.total_yi > 0 && tot.combined_amount != null
+      ? ` · 累计回报约为累计融资的 <b>${fmt(tot.combined_amount / 1e8 / r.total_yi, 1)} 倍</b>`
+      : "";
+    box.innerHTML = returnLine + `
+      <div style="margin-top:10px"><b>从股市融资</b>：累计净募资额 <b>${fmt(r.total_yi)} ${yiUnit}</b>（首发 + 增发 + 配股）${ratio}</div>
       <div>${items}</div>
       <div class="muted">${esc(r.note || "")}</div>`;
   }
@@ -534,7 +632,7 @@
       renderReturnChart();
       renderTsr(DATA.tsr);
       renderTsrChart();
-      renderRaising(DATA.equity_raising);
+      renderRaising(DATA.equity_raising, DATA.annual_returns);
       const sInput = document.getElementById("sh-tsr-start");
       const eInput = document.getElementById("sh-tsr-end");
       sInput.value = DATA.tsr_range?.start || "";
