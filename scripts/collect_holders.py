@@ -33,6 +33,13 @@ _FUND_COLUMNS = [
     "stock_id", "end_date", "fund_code", "fund_name", "hold_num",
     "hold_market_value", "change_num",
 ]
+_SHARE_CAPITAL_COLUMNS = [
+    "stock_id", "notice_date", "change_date", "total_shares", "hk_shares",
+    "unhk_shares", "change_reason",
+]
+_HK_MAJOR_COLUMNS = [
+    "stock_id", "report_date", "holder_name", "hold_shares", "share_type", "source",
+]
 
 
 def _replace_many(conn, table: str, columns: list[str], rows: list[tuple]) -> int:
@@ -50,15 +57,60 @@ def _replace_many(conn, table: str, columns: list[str], rows: list[tuple]) -> in
     return len(rows)
 
 
+def _collect_hk(
+    conn, provider: EastmoneyHoldingProvider, symbol: str, stock_id: int,
+    stats: dict[str, object], start: str | None, end: str | None,
+) -> dict[str, object]:
+    """港股分支：只采股本变动，明确标注 A 股专用表不适用。"""
+    rows = provider.fetch_share_capital_history(symbol, start=start, end=end)
+    payload = [
+        (
+            stock_id, r["notice_date"], r["change_date"], r["total_shares"],
+            r["hk_shares"], r["unhk_shares"], r["change_reason"],
+        )
+        for r in rows
+    ]
+    stats["share_capital"] = {
+        "written": _replace_many(conn, "share_capital_history", _SHARE_CAPITAL_COLUMNS, payload),
+        "periods": len({r["change_date"] for r in rows}),
+        "buyback_periods": sum(1 for r in rows if "购回" in (r["change_reason"] or "")),
+    }
+    # 主要股东权益披露：港交所 DI 站点无凭证访问返回 403，走东财港股 F10 转载口径。
+    major = provider.fetch_hk_major_holders(symbol)
+    major_payload = [
+        (stock_id, r["report_date"], r["holder_name"], r["hold_shares"],
+         r["share_type"], "eastmoney_hkf10")
+        for r in major
+    ]
+    stats["hk_major_holders"] = {
+        "written": _replace_many(conn, "hk_major_holders", _HK_MAJOR_COLUMNS, major_payload),
+        "report_dates": sorted({r["report_date"] for r in major}),
+        "note": "东财港股 F10 转载港交所权益披露；接口占比字段恒为 0，页面用报告期总股本折算占比。",
+    }
+    stats["not_applicable"] = (
+        "港股不披露十大股东/十大流通股东/股东户数，东财 A 股 F10 报表对港股返回空；"
+        "基金持股 jjcg 同样不覆盖港股。这些表对港股保持为空是数据源限制，不是漏采；"
+        "主要股东已单独落在 hk_major_holders。"
+    )
+    conn.commit()
+    return stats
+
+
 def collect(symbol: str, start: str | None = None, end: str | None = None) -> dict[str, object]:
     provider = EastmoneyHoldingProvider()
     code, market = parse_symbol(symbol)
-    conn = db.connect()
+    conn = db.init_db()
     stats: dict[str, object] = {}
     try:
         stock_id = repository.get_stock_id(conn, code, market)
         if stock_id is None:
             raise SystemExit(f"{symbol} 未入库，请先跑 scripts/fetch_data.py {symbol}")
+
+        # 港股走独立分支：东财 A 股 F10 报表（十大股东/股东户数/基金持股）对港股
+        # 全部返回空，强行写入只会得到 0 行并让人误以为「港股无股东」。
+        # 港股可取的是股本变动，它是回购注销的硬证据。
+        if market.value == "HK":
+            return _collect_hk(conn, provider, symbol, stock_id, stats, start, end)
 
         # 1) 十大流通股东（无限售口径）
         rows = provider.fetch_circulating_holders_history(symbol, start=start, end=end)

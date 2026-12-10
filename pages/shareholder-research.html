@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>value-compass · 股东研究</title>
-  <link rel="stylesheet" href="/static/css/base.css?v=20261209a">
-  <link rel="stylesheet" href="/static/css/shareholder-research.css?v=20261209a">
-  <script src="/static/js/api.js?v=20261209a"></script>
-  <script src="/static/js/common.js?v=20261209a"></script>
-  <script src="/static/js/nav.js?v=20261209a" defer></script>
+  <link rel="stylesheet" href="/static/css/base.css?v=20261210a">
+  <link rel="stylesheet" href="/static/css/shareholder-research.css?v=20261210a">
+  <script src="/static/js/api.js?v=20261210a"></script>
+  <script src="/static/js/common.js?v=20261210a"></script>
+  <script src="/static/js/nav.js?v=20261210a" defer></script>
 </head>
 <body>
   <main class="sh-page">
@@ -32,7 +32,7 @@
     </section>
 
     <section class="panel">
-      <h2>十大股东持仓历年变化</h2>
+      <h2 id="sh-holder-title">十大股东持仓历年变化</h2>
       <p class="muted">折线可叠加多个股东；同股东跨报告期持仓（股数/占比）连线。每期新进与退出名单单独列出。港股只披露主要股东，结构口径与 A 股不同。</p>
       <div class="sh-toolbar">
         <label>股东筛选 <input id="sh-holder-filter" type="text" placeholder="输入股东名关键字"></label>
@@ -53,15 +53,22 @@
       <div id="sh-count-chart" class="chart chart-md"></div>
     </section>
 
+    <section class="panel" id="sh-capital-panel">
+      <h2>总股本变动与回购注销（港股）</h2>
+      <p class="muted">港股不披露十大股东与股东户数，股本变动是回购注销的硬证据：总股本逐期下降即注销生效，比「拟注销」意图更可靠。拆股/合股造成的单期跳变（>50%）会单独标记，不计入回购口径。</p>
+      <div id="sh-capital-chart" class="chart chart-md"></div>
+      <div id="sh-capital-summary" class="sh-summary"></div>
+    </section>
+
     <section class="panel">
-      <h2>北向（沪/深股通）持股与股价</h2>
+      <h2 id="sh-nb-title">北向（沪/深股通）持股与股价</h2>
       <p class="muted" id="sh-nb-note">东财免费接口仅保留近期日度持股明细，历史全序列不可得时按实际覆盖区间展示，不伪造更早数据。</p>
       <div id="sh-nb-chart" class="chart chart-md"></div>
     </section>
 
     <section class="panel">
       <h2>历年股东回报：分红 + 回购注销</h2>
-      <p class="muted">分红按除权日每股现金（元）；回购注销按方案归并后明确披露的注销金额（亿元）。股权激励/员工持股回购不计入回报。两套口径分列，不相加。</p>
+      <p class="muted" id="sh-return-note">分红总金额 = 每股现金 × 除权日当时总股本；回购金额按交易日相加（港股逐日披露）/ 按方案归并取注销金额（A 股）。两套金额并列展示；合计与每股回报只取两边都有数的年份，注销是否生效以总股本变动为准。</p>
       <div id="sh-return-chart" class="chart chart-md"></div>
       <div id="sh-buyback-summary" class="sh-summary"></div>
     </section>
@@ -84,6 +91,6 @@
     </section>
   </main>
   <script src="/static/js/vendor/echarts.min.js"></script>
-  <script src="/static/js/shareholder-research.js?v=20261209a"></script>
+  <script src="/static/js/shareholder-research.js?v=20261210i"></script>
 </body>
 </html>

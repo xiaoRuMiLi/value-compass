@@ -18,6 +18,17 @@ _REPORT_FREEHOLDERS = "RPT_F10_EH_FREEHOLDERS"
 _REPORT_TOP_HOLDERS = "RPT_F10_EH_HOLDERS"
 # 股东户数历年。实测美的可取 63 期（2013-09-18 ~ 2026-09-30），PageAjax 的 gdrs 只有 10 期。
 _REPORT_HOLDER_NUM = "RPT_F10_EH_HOLDERNUM"
+# 港股股本变动。实测腾讯可取 636 条（2004-06-07 ~ 2026-12-04），
+# change_reason 含「购回股份」即回购；总股本逐期下降即注销生效。
+# 港股不披露十大股东/股东户数，股本变动是回购注销的硬证据。
+_REPORT_HK_EQUITY = "RPT_HKF10_INFO_EQUITY"
+# 港股通（南向）个股持股。底层是港交所 CCASS 参与者持股，免费接口只保留近端约两年。
+# MUTUAL_TYPE 002（港股通沪）与 004（港股通深）返回的是同一份合并持股数，
+# 必须按交易日去重，绝不能相加（否则翻倍）。
+_REPORT_SOUTHBOUND = "RPT_MUTUAL_STOCK_HOLDRANKS"
+# 港股 F10 核心速览：zygd 是「主要股东权益」（转载港交所权益披露，带报告期）。
+# 港交所 DI 站点当前对无凭证请求返回 403，因此走 F10 可落地口径，并标明来源。
+_HK_CORE_URL = "https://emweb.securities.eastmoney.com/PC_HKF10/CoreReading/PageAjax"
 
 
 def _map_holder_category(raw: object) -> HolderCategory:
@@ -250,6 +261,98 @@ class EastmoneyHoldingProvider:
                 "total_shares_ratio": to_float(row.get("TOTALSHARES_RATIO")),
                 "free_shares_ratio": to_float(row.get("FREESHARES_RATIO")),
                 "org_type": (str(row.get("ORG_TYPE") or "") or None),
+            })
+        return results
+
+    def fetch_share_capital_history(
+        self, symbol: str, start: str | None = None, end: str | None = None
+    ) -> list[dict]:
+        """港股股本变动历年序列。
+
+        港股不披露「十大股东」与「股东户数」（A 股 F10 报表对港股全部返回空），
+        但股本变动能直接反映回购与注销：change_reason 含「购回股份」即当期有回购，
+        总股本逐期下降即注销生效。返回 notice_date/change_date/total_shares/
+        change_reason 等原始字段，由调用方决定落表。
+
+        拆股会造成总股本跳变（如腾讯 2014 年 1:5 拆股，+403%），不可当回购解读。
+        """
+        code, market = parse_symbol(symbol)
+        secucode = f"{code}.{market.value}"
+        results: list[dict] = []
+        for row in self._fetch_dc_pages(_REPORT_HK_EQUITY, secucode, "NOTICE_DATE"):
+            notice_date = (str(row.get("NOTICE_DATE") or "") or "")[:10]
+            if not notice_date:
+                continue
+            # change_date 偶尔为空，用公告日兜底：UNIQUE 依赖它，NULL 会让去重失效。
+            change_date = (str(row.get("CHANGE_DATE") or "") or "")[:10] or notice_date
+            if start and change_date < start:
+                continue
+            if end and change_date > end:
+                continue
+            results.append({
+                "notice_date": notice_date,
+                "change_date": change_date,
+                "total_shares": to_float(row.get("TOTAL_SHARES")),
+                "hk_shares": to_float(row.get("HK_SHARES")),
+                "unhk_shares": to_float(row.get("UNHK_SHARES")),
+                "change_reason": (str(row.get("CHANGE_REASON") or "") or None),
+            })
+        return results
+
+    def fetch_southbound_holdings(
+        self, symbol: str, start: str | None = None, end: str | None = None
+    ) -> list[dict]:
+        """港股通（南向）个股持股日序列，来自港交所 CCASS。
+
+        沪深两个通道的报表行是同一份合并持股数，按交易日去重取一条。
+        免费接口只覆盖近端约两年；覆盖范围要显式展示，不能伪造更早数据。
+        """
+        code, market = parse_symbol(symbol)
+        if market.value != "HK":
+            return []
+        secucode = f"{code}.{market.value}"
+        results: list[dict] = []
+        seen_dates: set[str] = set()
+        for row in self._fetch_dc_pages(_REPORT_SOUTHBOUND, secucode, "TRADE_DATE"):
+            trade_date = (str(row.get("TRADE_DATE") or "") or "")[:10]
+            if not trade_date or trade_date in seen_dates:
+                continue
+            if start and trade_date < start:
+                continue
+            if end and trade_date > end:
+                continue
+            seen_dates.add(trade_date)
+            results.append({
+                "trade_date": trade_date,
+                "hold_shares": to_float(row.get("HOLD_SHARES")),
+                "hold_market_cap": to_float(row.get("HOLD_MARKET_CAP")),
+                "hold_shares_ratio": to_float(row.get("HOLD_SHARES_RATIO")),
+                "close_price": to_float(row.get("CLOSE_PRICE")),
+                "participant_num": to_float(row.get("PARTICIPANT_NUM")),
+            })
+        return results
+
+    def fetch_hk_major_holders(self, symbol: str) -> list[dict]:
+        """港股主要股东权益披露（东财 F10 转载港交所披露，带报告期）。
+
+        接口只给持股数与股份类型，占比字段恒为 0（不可用）；由调用方用
+        报告期总股本折算，不能直接用 0 当占比。
+        """
+        code, market = parse_symbol(symbol)
+        if market.value != "HK":
+            return []
+        payload = self.client.get_json(_HK_CORE_URL, params={"code": code}, ttl=3600)
+        results: list[dict] = []
+        for row in payload.get("zygd") or []:
+            report_date = (str(row.get("bgrq") or "") or "").replace("/", "-")[:10]
+            holder = str(row.get("cgr") or "").strip()
+            if not report_date or not holder:
+                continue
+            results.append({
+                "report_date": report_date,
+                "holder_name": holder,
+                "hold_shares": to_float(row.get("zjcgsl")),
+                "share_type": str(row.get("gflx") or "").strip() or None,
             })
         return results
 

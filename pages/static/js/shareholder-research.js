@@ -23,22 +23,115 @@
 
   function renderHeadline(h) {
     const box = document.getElementById("sh-headline");
+    const isHk = !!(DATA && DATA.is_hk);
+    // 港股不适用的项写「不适用」而不是「—」：后者看起来像数据漏采。
+    const na = "不适用（港股）";
+    // 市值/股价币种必须显式标出：字段名里的「亿元」不代表人民币。
+    const ccy = h.currency || (isHk ? "HKD" : "CNY");
+    const yiUnit = ccy === "HKD" ? "亿港元" : ccy === "USD" ? "亿美元" : "亿元";
+    const pxUnit = ccy === "HKD" ? " 港元" : ccy === "USD" ? " 美元" : " 元";
+    // 行情时点必须写出来：只显示价格不显示日期，会被读成「今天的价格」。
+    const pxDate = h.latest_close_date || "";
+    const stale = h.price_stale_days;
+    const staleNote = stale != null && stale > 4 ? `，距今 ${stale} 天未更新` : "";
+    const mvBasis = [
+      pxDate ? `收盘价 ${pxDate}` : "",
+      h.market_value_shares_date ? `总股本 ${h.market_value_shares_date}` : "",
+    ].filter(Boolean).join(" × ");
     const items = [
-      ["总市值", h.market_value_yi == null ? "—" : fmt(h.market_value_yi) + " 亿元", ""],
-      ["基金持仓", h.fund_holdings_total == null ? "—" : fmt(h.fund_holdings_total / 1e8) + " 亿股", h.fund_holdings_date || ""],
-      ["基金持仓市值", h.fund_holdings_market_value == null ? "—" : fmt(h.fund_holdings_market_value / 1e8) + " 亿元", ""],
-      ["北向持股", h.northbound_shares == null ? "—" : yi(h.northbound_shares, 0) + " 股", h.northbound_date || ""],
-      ["北向占比", h.northbound_ratio == null ? "—" : fmt(h.northbound_ratio) + "%", ""],
-      ["股息率 TTM", h.dividend_yield_ttm == null ? "—" : pct(h.dividend_yield_ttm), "近12月每股现金分红 / 最新收盘价"],
-      ["最新收盘", h.latest_close == null ? "—" : fmt(h.latest_close) + " 元", ""],
+      ["总市值", h.market_value_yi == null ? "—" : fmt(h.market_value_yi) + " " + yiUnit,
+        [mvBasis ? "口径：" + mvBasis : "", ccy === "CNY" ? "" : "未换算为人民币，勿与 A 股市值直接比较"]
+          .filter(Boolean).join("；")],
+      ["基金持仓", isHk ? na : (h.fund_holdings_total == null ? "—" : fmt(h.fund_holdings_total / 1e8) + " 亿股"),
+        isHk ? "东财 F10 不覆盖港股" : (h.fund_holdings_date || "")],
+      ["基金持仓市值", isHk ? na : (h.fund_holdings_market_value == null ? "—" : fmt(h.fund_holdings_market_value / 1e8) + " 亿元"), ""],
+      ["南向持股", isHk
+        ? (h.southbound_shares == null ? "—" : fmt(h.southbound_shares / 1e8) + " 亿股")
+        : (h.northbound_shares == null ? "—" : yi(h.northbound_shares, 0) + " 股"),
+        isHk ? (h.southbound_date ? h.southbound_date + " 港股通（南向）" : "港股通（南向），无数据")
+          : (h.northbound_date || "")],
+      ["南向占比", isHk
+        ? (h.southbound_ratio == null ? "—" : fmt(h.southbound_ratio) + "%")
+        : (h.northbound_ratio == null ? "—" : fmt(h.northbound_ratio) + "%"), ""],
+      ["南向持股市值", isHk
+        ? (h.southbound_market_cap == null ? "—" : fmt(h.southbound_market_cap / 1e8) + " 亿港元")
+        : na, isHk ? (h.southbound_date || "") : "A 股无南向口径"],
+      ["股息率 TTM", h.dividend_yield_ttm == null ? "—" : pct(h.dividend_yield_ttm),
+        [pxDate ? "近12月每股现金分红 / " + pxDate + " 收盘价" : "近12月每股现金分红 / 最新收盘价",
+          isHk ? "同为港元" : ""].filter(Boolean).join("，")],
+      ["最新收盘", h.latest_close == null ? "—" : fmt(h.latest_close) + pxUnit,
+        pxDate ? pxDate + " 收盘" + staleNote : ""],
     ];
     box.innerHTML = items.map(([k, v, s]) =>
       `<div class="sh-kpi"><span class="k-label">${esc(k)}</span><span class="k-value">${v}</span>${s ? `<span class="k-sub">${esc(s)}</span>` : ""}</div>`
     ).join("");
   }
 
+  // 港股不适用的模块：清空图表并写明原因，避免空白面板被误读成加载失败。
+  function renderNotApplicable(chartId, reason) {
+    const el = document.getElementById(chartId);
+    if (!el) return;
+    if (charts[chartId]) { charts[chartId].dispose(); delete charts[chartId]; }
+    el.innerHTML = `<div class="empty-note">${esc(reason)}</div>`;
+  }
+
   function renderHolderChart() {
     const th = DATA.top_holders || {};
+    if (DATA.is_hk) {
+      // 港股没有 A 股式十大股东：用港交所权益披露的主要股东替代，口径单独标注。
+      const mh = DATA.hk_major_holders || {};
+      const periods = mh.periods || [];
+      const title = document.getElementById("sh-holder-title");
+      if (title) title.textContent = "主要股东权益披露（港股）";
+      if (!periods.length) {
+        renderNotApplicable("sh-holder-chart", "港股主要股东权益披露暂无数据，不补 0。");
+      } else {
+        const p = periods[0];
+        const holders = p.holders || [];
+        chart("sh-holder-chart").setOption({
+          tooltip: {
+            trigger: "axis",
+            formatter: (ps) => {
+              const h = holders[ps[0].dataIndex] || {};
+              return `${esc(p.report_date)}<br/>${esc(h.holder_name)}<br/>持股 ` +
+                `${fmt(h.hold_shares, 0)} 股<br/>占已发行股 ` +
+                `${h.ratio_pct == null ? "—" : fmt(h.ratio_pct) + "%"}` +
+                `<br/>股份类型：${esc(h.share_type || "—")}`;
+            },
+          },
+          grid: { left: 180, right: 60, top: 30, bottom: 40 },
+          xAxis: { type: "value", name: "占已发行股（%）" },
+          yAxis: { type: "category", data: holders.map((h) => h.holder_name) },
+          series: [{
+            type: "bar",
+            data: holders.map((h) => h.ratio_pct),
+            itemStyle: { color: "#2c7fb8" },
+            label: { show: true, position: "right", formatter: (v) => v.value == null ? "—" : fmt(v.value) + "%" },
+          }],
+        }, true);
+      }
+      document.getElementById("sh-holder-count").textContent = periods.length
+        ? `${periods[0].report_date} 报告期 · ${(periods[0].holders || []).length} 位主要股东 · 占比按报告期总股本折算`
+        : "";
+      document.getElementById("sh-holder-turnover").innerHTML =
+        `<div class="muted">${esc(mh.note || "")}</div>`;
+      document.getElementById("sh-footprint-note").textContent =
+        "港股主要股东为权益披露口径，无 A 股式自然人股东连续披露足迹。";
+      document.getElementById("sh-footprint").innerHTML =
+        '<div class="empty-note">不适用（港股权益披露）</div>';
+      return;
+    }
+    // 港股不披露十大股东：明确写原因，不留空白面板。
+    if (!(th.series || []).length) {
+      renderNotApplicable("sh-holder-chart", DATA.is_hk
+        ? "港股不披露十大股东：东财 A 股 F10 报表对港股返回空。港股只按权益披露口径披露主要股东（≥5%），结构与 A 股不同，本页不混用。"
+        : "无十大股东数据。");
+      document.getElementById("sh-holder-count").textContent = "";
+      document.getElementById("sh-holder-turnover").innerHTML = '<div class="empty-note">无股东更迭数据</div>';
+      document.getElementById("sh-footprint-note").textContent = th.individual_note || "";
+      document.getElementById("sh-footprint").innerHTML = '<div class="empty-note">无连续披露的自然人股东足迹</div>';
+      return;
+    }
     const filter = document.getElementById("sh-holder-filter").value.trim();
     const metric = document.getElementById("sh-holder-metric").value;
     let series = th.series || [];
@@ -94,6 +187,12 @@
 
   function renderCountChart() {
     const rows = DATA.holder_count || [];
+    if (!rows.length) {
+      renderNotApplicable("sh-count-chart", DATA.is_hk
+        ? "港股不披露股东户数：这是数据源限制，不是漏采。"
+        : "无股东户数数据。");
+      return;
+    }
     const prices = DATA.prices || [];
     const priceMap = {}; prices.forEach((p) => { priceMap[p.trade_date] = p.close; });
     // 股东户数按披露日取最近交易日收盘价
@@ -117,6 +216,45 @@
   function renderNbChart() {
     const nb = DATA.northbound || {};
     const rows = nb.rows || [];
+    if (DATA.is_hk) {
+      const sb = DATA.southbound || {};
+      const sbRows = sb.rows || [];
+      const title = document.getElementById("sh-nb-title");
+      if (title) title.textContent = "港股通（南向）持股与股价";
+      const note = document.getElementById("sh-nb-note");
+      if (note) note.textContent = sb.note || "港股通（南向）持股数据不可用。";
+      if (!sbRows.length) {
+        renderNotApplicable("sh-nb-chart", "港股通（南向）持股无数据，不补 0。");
+        return;
+      }
+      const prices = DATA.prices || [];
+      const priceMap = {}; prices.forEach((p) => { priceMap[p.trade_date] = p.close; });
+      const dates = sbRows.map((r) => r.trade_date);
+      chart("sh-nb-chart").setOption({
+        tooltip: {
+          trigger: "axis",
+          formatter: (ps) => {
+            const p = ps[0]; const r = sbRows[p.dataIndex];
+            return `${esc(r.trade_date)}<br/>南向持股 ${fmt(r.hold_shares / 1e8)} 亿股` +
+              `<br/>占发行股 ${fmt(r.hold_shares_ratio)}%` +
+              `<br/>持股市值 ${fmt(r.hold_market_cap / 1e8)} 亿港元` +
+              `<br/>收盘价 ${fmt(r.close_price)} 港元`;
+          },
+        },
+        legend: { data: ["南向持股占比", "收盘价（港元）"], top: 6 },
+        grid: baseGrid,
+        xAxis: { type: "category", data: dates },
+        yAxis: [
+          { type: "value", name: "占发行股（%）" },
+          { type: "value", name: "股价（港元）", position: "right" },
+        ],
+        series: [
+          { name: "南向持股占比", type: "line", data: sbRows.map((r) => r.hold_shares_ratio), itemStyle: { color: "#2c7fb8" }, smooth: true },
+          { name: "收盘价（港元）", type: "line", yAxisIndex: 1, data: dates.map((d) => priceMap[d] ?? null), connectNulls: true, itemStyle: { color: "#c0392b" } },
+        ],
+      }, true);
+      return;
+    }
     document.getElementById("sh-nb-note").textContent =
       `北向持股覆盖 ${nb.coverage || "无数据"}（${nb.count || 0} 个交易日）。` +
       `东财免费接口仅保留近期日度明细，更早历史无法通过公开接口可靠获取，故不展示。`;
@@ -143,40 +281,150 @@
     }, true);
   }
 
+  // 港股总股本变动：回购注销的硬证据。
+  function renderCapitalChart() {
+    const panel = document.getElementById("sh-capital-panel");
+    const cap = DATA.share_capital || {};
+    const rows = cap.rows || [];
+    if (!rows.length) {
+      if (panel) panel.style.display = "none";
+      return;
+    }
+    if (panel) panel.style.display = "";
+    const dates = rows.map((r) => r.change_date);
+    const shares = rows.map((r) => (r.total_shares == null ? null : r.total_shares / 1e8));
+    // 拆股造成的跳变用 markLine 标出，避免被误读成回购注销。
+    const splitMarks = (cap.splits || []).map((s) => ({
+      xAxis: s.date,
+      label: { formatter: "拆股/合股 " + (s.change_ratio * 100).toFixed(0) + "%", color: "#b45309" },
+      lineStyle: { color: "#b45309", type: "dashed" },
+    }));
+    chart("sh-capital-chart").setOption({
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const p = ps[0];
+          const r = rows[p.dataIndex];
+          return `${esc(r.change_date)}<br/>总股本 ${fmt(r.total_shares, 0)} 股<br/>变动原因：${esc(r.change_reason || "—")}`;
+        },
+      },
+      grid: baseGrid,
+      xAxis: { type: "category", data: dates, axisLabel: { rotate: 30 } },
+      yAxis: { type: "value", name: "总股本（亿股）", scale: true },
+      series: [{
+        name: "总股本", type: "line", data: shares, showSymbol: false,
+        itemStyle: { color: "#2c7fb8" }, markLine: splitMarks.length ? { data: splitMarks, symbol: "none" } : undefined,
+      }],
+    }, true);
+
+    const peak = cap.peak_shares, latest = cap.latest_shares, net = cap.net_reduction_from_peak;
+    document.getElementById("sh-capital-summary").innerHTML =
+      `<div>股本变动 <b>${fmt(cap.count, 0)}</b> 期，其中含「购回股份」<b>${fmt(cap.buyback_periods, 0)}</b> 期</div>` +
+      (peak && latest
+        ? `<div>峰值 <b>${fmt(peak / 1e8)}</b> 亿股 → 最新 <b>${fmt(latest / 1e8)}</b> 亿股，净减少 <b>${fmt(net / 1e8)}</b> 亿股</div>`
+        : "") +
+      (cap.splits && cap.splits.length
+        ? `<div style="color:#b45309">检测到 ${cap.splits.length} 次拆股/合股（单期变动 &gt;50%）：` +
+          cap.splits.map((s) => `${esc(s.date)} ${(s.change_ratio * 100).toFixed(0)}%`).join("、") +
+          `。这是股本结构调整，<b>不计入回购注销口径</b>。</div>`
+        : "") +
+      (cap.inferred_cancelled_shares
+        ? `<div>从股本变动反推的注销生效：<b>${fmt(cap.inferred_cancelled_shares / 1e8)} 亿股</b>` +
+          `（${(cap.inferred_cancellations || []).length} 期同时有「购回」原因与股本下降）` +
+          `——<b>推断口径</b>，非公告披露的拟注销数。</div>`
+        : "") +
+      `<div class="muted">${esc(cap.note || "")}</div>`;
+  }
+
   function renderReturnChart() {
-    const divs = DATA.dividends || [];
-    const byYear = {};
-    divs.forEach((d) => {
-      if (!d.ex_date || !d.cash_per_share) return;
-      const y = d.ex_date.slice(0, 4);
-      byYear[y] = (byYear[y] || 0) + d.cash_per_share;
-    });
     const bb = DATA.buyback || {};
-    const schemes = bb.by_scheme || [];
-    const cancelByYear = {};
-    schemes.filter((s) => s.progress === "cancellation" && s.cancelled_amount).forEach((s) => {
-      const y = (s.as_of_date || s.announce_date || "").slice(0, 4);
-      if (y) cancelByYear[y] = (cancelByYear[y] || 0) + s.cancelled_amount / 1e8;
-    });
-    const years = [...new Set([...Object.keys(byYear), ...Object.keys(cancelByYear)])].sort();
+    const isHk = !!bb.is_hk_daily;
+    const ar = DATA.annual_returns || {};
+    const ccy = ar.currency || bb.currency || "CNY";
+    const ccyUnit = ccy === "HKD" ? "亿港元" : ccy === "USD" ? "亿美元" : "亿元";
+    const shareUnit = ccy === "HKD" ? "港元" : ccy === "USD" ? "美元" : "元";
+    const noteEl = document.getElementById("sh-return-note");
+    if (noteEl) {
+      noteEl.textContent = isHk
+        ? `分红总金额 = 每股现金（港元）× 除权日当时总股本；回购金额取港交所「翌日披露报表」逐日数据，按交易日去重后按年相加（${ccyUnit}）。两套金额并列展示；合计与每股回报只取两边都有数的年份，注销是否生效以总股本变动为准（见上方面板）。`
+        : "分红总金额 = 每股现金（元）× 除权日当时总股本；回购注销金额按方案归并后只取明确披露的注销金额（亿元）。两套金额并列展示；合计与每股回报只取两边都有数的年份。";
+    }
+
+    // 金额折算在后端完成（按除权日股本），前端只做展示。
+    let rows = Array.isArray(ar.rows) ? ar.rows.slice() : [];
+    if (!rows.length) {
+      // 兼容旧接口缓存：只有每股分红，金额不明不补 0。
+      const byYear = {};
+      (DATA.dividends || []).forEach((d) => {
+        if (!d.ex_date || !d.cash_per_share) return;
+        const y = d.ex_date.slice(0, 4);
+        byYear[y] = (byYear[y] || 0) + d.cash_per_share;
+      });
+      rows = Object.keys(byYear).sort().map((y) => ({
+        year: y, dividend_per_share: byYear[y], dividend_amount: null,
+        buyback_amount: null, combined_amount: null,
+      }));
+    }
+    const t = ar.totals || {}, cur = ar.current || {};
+    const years = rows.map((r) => r.year);
+    const barName = `回购${isHk ? "" : "注销"}金额（${ccyUnit}）`;
+    const divAmtName = `分红总额（${ccyUnit}）`;
+    const amtYi = (v) => v == null ? "不明" : fmt(v / 1e8) + " " + ccyUnit;
+    // 每股金额不画柱：与「亿港元」不是同一量纲，只在悬浮提示里给出。
+    const tooltipHtml = (params) => {
+      const p = Array.isArray(params) ? params[0] : params;
+      if (!p) return "";
+      const y = String(p.axisValue ?? p.name ?? "");
+      const r = rows.find((v) => String(v.year) === y) || {};
+      const sharesTag = cur.shares == null ? "当前股本不明" : `当前股本 ${fmt(cur.shares / 1e8, 2)} 亿股`;
+      const per = r.combined_per_share_current == null
+        ? "—" : fmt(r.combined_per_share_current, 3) + " " + shareUnit + "/股";
+      const yld = r.yield_on_current_price == null ? "—" : pct(r.yield_on_current_price);
+      return `<div style="font-weight:600;margin-bottom:4px">${esc(y)} 年</div>` +
+        `<div>每股现金分红：${r.dividend_per_share == null ? "—" : fmt(r.dividend_per_share, 3) + " " + shareUnit}</div>` +
+        `<div>分红总额：${amtYi(r.dividend_amount)}</div>` +
+        `<div>回购金额：${amtYi(r.buyback_amount)}` +
+        (r.buyback_status === "checked_no_buyback" ? "（已核查无回购）"
+          : r.buyback_status === "no_disclosure" ? "（无披露记录）" : "") + `</div>` +
+        `<div>合计：${amtYi(r.combined_amount)}</div>` +
+        `<div style="border-top:1px solid #ddd;margin-top:4px;padding-top:4px">` +
+        `当前回报率（合计 ÷ 总股本，${sharesTag}）：<b>${per}</b></div>` +
+        (cur.price != null && r.yield_on_current_price != null
+          ? `<div>占当前股价 ${fmt(cur.price)} ${shareUnit}：<b>${yld}</b></div>` : "");
+    };
     chart("sh-return-chart").setOption({
-      tooltip: { trigger: "axis" },
-      legend: { data: ["每股现金分红（元）", "回购注销金额（亿元）"], top: 6 },
+      tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: tooltipHtml },
+      legend: { data: [divAmtName, barName], top: 6 },
       grid: baseGrid,
       xAxis: { type: "category", data: years },
-      yAxis: [
-        { type: "value", name: "每股分红（元）" },
-        { type: "value", name: "注销金额（亿元）", position: "right" },
-      ],
+      yAxis: { type: "value", name: `金额（${ccyUnit}）` },
       series: [
-        { name: "每股现金分红（元）", type: "bar", data: years.map((y) => byYear[y] ?? null), itemStyle: { color: "#5a7fb8" } },
-        { name: "回购注销金额（亿元）", type: "bar", yAxisIndex: 1, data: years.map((y) => cancelByYear[y] ?? null), itemStyle: { color: "#c0392b" } },
+        { name: divAmtName, type: "bar", data: rows.map((r) => r.dividend_amount == null ? null : r.dividend_amount / 1e8), itemStyle: { color: "#3f8f9e" } },
+        { name: barName, type: "bar", data: rows.map((r) => r.buyback_amount == null ? null : r.buyback_amount / 1e8), itemStyle: { color: "#c0392b" } },
       ],
     }, true);
-    document.getElementById("sh-buyback-summary").innerHTML = `
-      <div>归并后方案数：<b>${fmt(bb.scheme_count)}</b> · 注销方案 <b>${fmt(bb.cancellation_schemes)}</b> 个 · 激励方案 <b>${fmt(bb.incentive_schemes)}</b> 个（不计入回报）</div>
-      <div>累计明确披露注销金额：<b>${bb.total_cancelled_amount_yi == null ? "不明（缺数不补 0）" : fmt(bb.total_cancelled_amount_yi) + " 亿元"}</b> · 注销股数 <b>${bb.total_cancelled_shares_yi_shares == null ? "—" : fmt(bb.total_cancelled_shares_yi_shares, 4) + " 亿股"}</b></div>
-      <div class="muted">${esc(bb.note || "")}</div>`;
+
+    const amt = (v) => v == null ? "不明" : fmt(v / 1e8) + " " + ccyUnit;
+    const ps = (v) => v == null ? "—" : fmt(v, 3) + " " + shareUnit + "/股";
+    const sharesText = cur.shares == null ? "—" : fmt(cur.shares / 1e8) + " 亿股";
+    const priceText = cur.price == null ? "—" : fmt(cur.price) + " " + shareUnit;
+    const yieldText = cur.yield_on_price == null ? "—" : pct(cur.yield_on_price);
+    const cancelCoverage = bb.cancel_disclosure_coverage;
+    const buybackDetail = isHk
+      ? `<div>回购交易日：<b>${fmt(bb.scheme_count, 0)}</b> 个 · 累计回购 <b>${bb.total_shares_yi == null ? "不明" : fmt(bb.total_shares_yi, 4) + " 亿股"}</b>` +
+        ` · 明确披露「拟注销」报表 <b>${fmt(bb.cancellation_schemes, 0)}</b> / ${fmt(bb.scheme_count, 0)}` +
+        (cancelCoverage != null && cancelCoverage < 1 && bb.scheme_count
+          ? `（覆盖 ${(cancelCoverage * 100).toFixed(0)}%，旧版表单无该字段）` : "") + `</div>`
+      : `<div>注销方案 <b>${fmt(bb.cancellation_schemes)}</b> 个 · 激励方案 <b>${fmt(bb.incentive_schemes)}</b> 个（不计入回报）</div>`;
+    document.getElementById("sh-buyback-summary").innerHTML =
+      `<div>累计分红总额 <b>${amt(t.dividend_amount)}</b>（按除权日股本折算） · 累计回购金额 <b>${amt(t.buyback_amount)}</b>` +
+      `（${t.buyback_first_year || "—"}–${t.buyback_last_year || "—"}，${fmt(t.buyback_years_count, 0)} 个年份有披露）</div>` +
+      `<div>合计（${t.common_start || "—"}–${t.common_end || "—"}，${fmt(t.common_years_count, 0)} 年计入，` +
+      `${fmt((t.excluded_years || []).length, 0)} 年单侧缺数未计）<b>${amt(t.combined_amount)}</b></div>` +
+      `<div>按当前股本 <b>${sharesText}</b> 折算：分红 ${ps(cur.dividend_per_share)} · 回购 ${ps(cur.buyback_per_share)} · 合计 <b>${ps(cur.combined_per_share)}</b></div>` +
+      `<div>合计每股回报 ÷ 当前收盘价 ${priceText} = <b>${yieldText}</b>（累计名义口径，非年化收益率）</div>` +
+      buybackDetail +
+      `<div class="muted">${esc(ar.note || bb.note || "")}</div>`;
   }
 
   function renderTsr(tsr) {
@@ -198,6 +446,11 @@
     const prices = DATA.prices || [];
     const s = tsr.start, e = tsr.end;
     if (!s || !e) return;
+    // 跨拆股的区间不给净值曲线：未复权价画出来的跳变会被读成亏损。
+    if (tsr.split_blocked) {
+      renderNotApplicable("sh-tsr-chart", tsr.note || "区间跨拆股，未复权价无法绘制可信净值曲线。");
+      return;
+    }
     const bars = prices.filter((p) => p.trade_date >= s && p.trade_date <= e);
     // 归一化净值曲线（价格）与含分红复投的近似净值
     if (!bars.length) return;
@@ -219,7 +472,15 @@
   function renderRaising(r) {
     const box = document.getElementById("sh-raising");
     if (!r || !r.known) {
-      box.innerHTML = `<div class="sh-summary"><b>融资额不明</b>：${esc(r?.note || "数据源未覆盖，不写 0。")}</div>`;
+      const checks = r?.checks || [];
+      const detail = checks.length
+        ? "<div class=\"muted\">" + checks.map((c) =>
+            `「${esc(c.keyword)}」命中 ${fmt(c.count, 0)} 条` +
+            (c.sample ? `：${esc((c.sample.title || "").slice(0, 70))}` : "")
+          ).join("<br/>") + "</div>"
+        : "";
+      box.innerHTML = `<div class="sh-summary"><b>${r?.checked ? "已核查：未见可量化股权融资" : "融资额不明"}</b>：` +
+        `${esc(r?.note || "数据源未覆盖，不写 0。")}</div>` + detail;
       return;
     }
     const items = (r.items || []).map((it) =>
@@ -268,6 +529,7 @@
       document.getElementById("sh-data-note").textContent = DATA.data_note || "";
       renderHolderChart();
       renderCountChart();
+      renderCapitalChart();
       renderNbChart();
       renderReturnChart();
       renderTsr(DATA.tsr);

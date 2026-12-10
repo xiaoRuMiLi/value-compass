@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fundamental.utils import paths
 
-SCHEMA_VERSION = 12  # 11→12: buyback_records 补 as_of_date（累计截止日）与公告编号
+SCHEMA_VERSION = 18  # 17→18: hk_raising_check（港股融资额检索覆盖，区分「已核查未见」与「没查」）
 
 _EXTRACTED_FINANCIAL_DDL = """
 CREATE TABLE IF NOT EXISTS extracted_financial_items (
@@ -179,6 +179,99 @@ CREATE TABLE IF NOT EXISTS equity_raising (
 );
 """
 
+_SHARE_CAPITAL_DDL = """
+-- 港股股本变动序列（东财港股 F10 RPT_HKF10_INFO_EQUITY）。
+-- 港股不披露「十大股东/股东户数」，但股本变动是回购注销的硬证据：
+-- change_reason 含「购回股份」即为回购，总股本逐期下降即为注销生效。
+-- 注意拆股会造成总股本跳变（如腾讯 2014 年 1:5 拆股，+403%），不可当回购解读。
+CREATE TABLE IF NOT EXISTS share_capital_history (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  notice_date TEXT NOT NULL,
+  change_date TEXT NOT NULL,
+  total_shares REAL,
+  hk_shares REAL,
+  unhk_shares REAL,
+  change_reason TEXT,
+  source TEXT NOT NULL DEFAULT 'eastmoney_hkf10',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(stock_id, notice_date, change_date)
+);
+CREATE INDEX IF NOT EXISTS idx_share_capital_date
+  ON share_capital_history(stock_id, change_date);
+"""
+
+_HK_BUYBACK_COVERAGE_DDL = """
+-- 港交所「翌日披露報表」按年检索覆盖记录。
+-- 区分「检索过、报表 II 部合共为空（当年确实没回购）」与「根本没采到」：
+-- 前者金额应显示 0（已核查），后者必须留空（缺数不补 0）。
+CREATE TABLE IF NOT EXISTS hk_buyback_coverage (
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  year INTEGER NOT NULL,
+  announcements INTEGER NOT NULL DEFAULT 0,
+  with_buyback INTEGER NOT NULL DEFAULT 0,
+  empty_reports INTEGER NOT NULL DEFAULT 0,
+  no_chapter2 INTEGER NOT NULL DEFAULT 0,
+  parse_failed INTEGER NOT NULL DEFAULT 0,
+  checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (stock_id, year)
+);
+"""
+
+_SOUTHBOUND_HOLDINGS_DDL = """
+-- 港股通（南向）个股持股日序列。东财 RPT_MUTUAL_STOCK_HOLDRANKS，
+-- 底层是港交所 CCASS 参与者持股。沪/深两个通道返回的是同一份合并数，
+-- 必须按交易日去重，不能相加（否则翻倍）。免费接口只保留近端约两年，
+-- 覆盖范围要显式告诉用户，不伪造更早数据。
+CREATE TABLE IF NOT EXISTS southbound_holdings (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  trade_date TEXT NOT NULL,
+  hold_shares REAL,
+  hold_market_cap REAL,
+  hold_shares_ratio REAL,
+  close_price REAL,
+  participant_num INTEGER,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(stock_id, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_southbound_date
+  ON southbound_holdings(stock_id, trade_date);
+"""
+
+_HK_MAJOR_HOLDERS_DDL = """
+-- 港股主要股东权益披露（东财港股 F10 转载港交所权益披露，带报告期）。
+-- 港股没有 A 股式十大股东表，这是最接近的替代口径；不得与 A 股 top_holders 混用。
+-- 接口不返回占比，占比由报告期总股本折算，并标明是折算值。
+CREATE TABLE IF NOT EXISTS hk_major_holders (
+  id INTEGER PRIMARY KEY,
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  report_date TEXT NOT NULL,
+  holder_name TEXT NOT NULL,
+  hold_shares REAL,
+  share_type TEXT,
+  source TEXT NOT NULL DEFAULT 'eastmoney_hkf10',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(stock_id, report_date, holder_name)
+);
+CREATE INDEX IF NOT EXISTS idx_hk_major_holders_date
+  ON hk_major_holders(stock_id, report_date);
+"""
+
+_HK_RAISING_CHECK_DDL = """
+-- 港股融资额「已核查未见」的证据表：记录检索关键词、命中数与样例标题。
+-- 腾讯实测：配售/供股/招股章程/全球發售均 0 条；認購是对外投资、
+-- 發行新股多为股份奖励计划，均不算股权融资。不能因为没有数字就写 0。
+CREATE TABLE IF NOT EXISTS hk_raising_check (
+  stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+  keyword TEXT NOT NULL,
+  announcement_count INTEGER NOT NULL DEFAULT 0,
+  sample_titles TEXT,
+  checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (stock_id, keyword)
+);
+"""
+
 _MIGRATIONS = {    1: ["ALTER TABLE snapshots ADD COLUMN pct_change REAL;"],
     2: [
         "CREATE TABLE industries ("
@@ -213,6 +306,16 @@ _MIGRATIONS = {    1: ["ALTER TABLE snapshots ADD COLUMN pct_change REAL;"],
         "ALTER TABLE buyback_records ADD COLUMN announce_no TEXT;",
         "ALTER TABLE buyback_records ADD COLUMN plan_board_date TEXT;",
     ],
+    12: [_SHARE_CAPITAL_DDL],
+    13: [
+        # 港股回购金额以港币计价。A 股回购金额是人民币，两者混存会让「累计股东回报」
+        # 把港币当人民币直接相加，必须带币种。
+        "ALTER TABLE buyback_records ADD COLUMN currency TEXT DEFAULT 'CNY';",
+    ],
+    14: [_HK_BUYBACK_COVERAGE_DDL],
+    15: [_SOUTHBOUND_HOLDINGS_DDL],
+    16: [_HK_MAJOR_HOLDERS_DDL],
+    17: [_HK_RAISING_CHECK_DDL],
 }
 
 
