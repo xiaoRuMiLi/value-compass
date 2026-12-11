@@ -1125,7 +1125,18 @@ def build_shareholder_research(symbol: str, start: str | None = None, end: str |
         # 否则那些年份只是没采数据，不能伪装成零回购。
         bb_checked = False
         if not is_hk:
-            bb_checked = bool(
+            # 优先用采集脚本写入的「已核查」标记：跑过巨潮搜索但确实无回购的股票，
+            # buyback_records 是空的，若只看表是否有记录会把「确实没回购」误判成「没采」。
+            has_sync = conn.execute(
+                "select 1 from sqlite_master where type='table' and name='sync_state'"
+            ).fetchone()
+            checked_row = None
+            if has_sync:
+                checked_row = conn.execute(
+                    "select 1 from sync_state where stock_id=? and provider='cninfo' "
+                    "and capability='buyback_check' limit 1", (stock_id,)
+                ).fetchone()
+            bb_checked = bool(checked_row) or bool(
                 conn.execute(
                     "select 1 from buyback_records where stock_id=? limit 1", (stock_id,)
                 ).fetchone()

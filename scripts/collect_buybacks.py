@@ -128,6 +128,17 @@ def collect(
             f"INSERT OR REPLACE INTO buyback_records ({col_sql}) VALUES ({placeholder_sql})",
             rows,
         )
+        # 记录「已跑过巨潮回购公告核查」，即使 found=0 也要落标记。
+        # 服务层据此把无回购年份记 0 并参与合计；否则「确实没回购」会被误判成
+        # 「没采数据」而让分红+回购合计整列变成不明（见 shareholder_research.buyback_checked）。
+        from datetime import datetime
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state "
+            "(provider, capability, stock_id, data_type, last_synced_at, status) "
+            "VALUES (?,?,?,?,?,?)",
+            ("cninfo", "buyback_check", stock_id, "buyback_records",
+             datetime.now().isoformat(timespec="seconds"), "ok"),
+        )
         conn.commit()
         stats["written"] = len(rows)
     finally:
