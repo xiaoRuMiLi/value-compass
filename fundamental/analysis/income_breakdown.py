@@ -27,6 +27,73 @@ from fundamental.analysis.balance_breakdown import (
     yearly_labels_from,
 )
 
+# 单季差分只在同一自然年内有效：Q1 用累计，Q2/H1、Q3、Q4/FY 依次相减。
+_BASE_PERIOD = {"03-31": None, "06-30": "03-31", "09-30": "06-30", "12-31": "09-30"}
+
+# 只有这些核心科目异常时才禁用整条单季桥。投资收益/公允价值/减值等科目本身
+# 允许正负变号，历史数据里的符号翻转不应让整张利润桥消失；异常仍逐项标注。
+BRIDGE_BLOCKING_ITEMS = frozenset({
+    "营业收入", "营业成本", "营业总收入", "营业总成本", "毛利",
+    "销售费用", "管理费用", "财务费用", "所得税费用", "少数股东损益",
+    "利息收入", "联营合营投资收益", "其他经营项目",
+})
+
+
+def _source_aware_series(
+    rule: IncomeRule, index: dict[str, dict[str, float]], labels: list[str]
+) -> tuple[list[float | None], list[str | None]]:
+    """与 _rule_series 同规则取数，但额外记录每期实际命中的别名。
+
+    别名切换（如 H1 取「溢利其他项目」、Q3 取「非运算项目」）会让差分把两个
+    不同科目相减；必须显式记录，不能只留下数值。
+    """
+    series: list[float | None] = []
+    sources: list[str | None] = []
+    for label in labels:
+        value: float | None = None
+        source: str | None = None
+        for name in rule.names:
+            candidate = index.get(name, {}).get(label)
+            if candidate is not None:
+                value, source = candidate, name
+                break
+        series.append(value)
+        sources.append(source)
+    return series, sources
+
+
+def _single_diff_issue(
+    labels: list[str],
+    series: list[float | None],
+    sources: list[str | None] | None = None,
+) -> str | None:
+    """检查同一自然年内的累计序列能否安全差分出单季值。
+
+    两类不可比：一是年内累计值下降（通常意味着中途换了列报科目/准则），
+    二是相邻期取到了不同别名（两个字段被当成同义科目）。返回首个问题说明。
+    """
+    by_year: dict[str, list[tuple[str, float | None, str | None]]] = {}
+    for i, label in enumerate(labels):
+        date = str(label)[:10]
+        if date[5:] not in _BASE_PERIOD:
+            continue
+        by_year.setdefault(date[:4], []).append((date, series[i], sources[i] if sources else None))
+    for points in by_year.values():
+        points.sort(key=lambda item: item[0])
+        for (d0, v0, s0), (d1, v1, s1) in zip(points, points[1:]):
+            if v0 is None or v1 is None:
+                continue
+            if sources is not None and s0 is not None and s1 is not None and s0 != s1:
+                return f"{d0}→{d1} 累计来源科目变更（{s0}→{s1}）"
+            if v0 == 0:
+                direction = 1 if v1 >= 0 else -1
+            else:
+                direction = 1 if v0 > 0 else -1
+            tolerance = max(1.0, abs(v0) * 1e-6)
+            if v1 * direction < v0 * direction - tolerance:
+                return f"{d0}→{d1} 同年内累计值下降（{round(v0, 2)}→{round(v1, 2)}）"
+    return None
+
 
 @dataclass(frozen=True)
 class IncomeRule:
@@ -105,7 +172,9 @@ ITEM_RULES: tuple[IncomeRule, ...] = (
                "other_income", "减值", 1),
     IncomeRule("资产减值损失", ("资产减值损失", "ASSET_IMPAIRMENT_LOSS", "ASSET_IMPAIRMENT_INCOME"),
                "other_income", "减值", 1),
-    IncomeRule("其他经营项目", ("溢利其他项目", "非运算项目", "004011997", "004099999"),
+    # 「非运算项目」是东财的勾稽平衡项，与「溢利其他项目」不是同一科目；
+    # 早期把两者当别名会让历史差分把两条不同列报线的数字相减，已拆开且不再进利润桥。
+    IncomeRule("其他经营项目", ("溢利其他项目", "004011997"),
                "other_income", "经营收益", 1),
     # 营业利润与营业外
     IncomeRule("营业利润", ("经营溢利", "营业利润", "OPERATE_PROFIT", "004010999"),
@@ -200,6 +269,12 @@ ITEM_RULES: tuple[IncomeRule, ...] = (
     IncomeRule("折旧合计（EBITDA调节）", ("HK_DEPRECIATION",), "supplement", "EBITDA 与折旧摊销", 1,
                hk_only=True, statement="extracted", field="HK_DEPRECIATION",
                source_label="代码加总（原文两个折旧分项）"),
+    # 海油口径：DD&A 来自现金流量表附註调节表（非腾讯 EBITDA 调节表），仅年度 FY。
+    IncomeRule("折旧、折耗和摊销（现金流量表附註）", ("HK_DDA_TOTAL",),
+               "supplement", "折旧与摊销", 1, hk_only=True, statement="extracted",
+               field="HK_DDA_TOTAL", source_label="现金流量表附註调节表·年度 FY",
+               note="海油年报现金流量表附註「税前利润与经营业务现金流入净额的调节」DD&A 加回行，"
+                    "年度 FY 值，无单季披露；与 EBITDA 调节表口径不同，不混用。"),
 )
 
 
@@ -235,6 +310,7 @@ def build_income_breakdown(
     statement_rows: list[dict[str, Any]],
     *,
     currency: str = "CNY",
+    statement_currency: str | None = None,
     extracted_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """把利润表原始科目行拆解为前端可展示结构；纯计算，不读库、不调 LLM。"""
@@ -325,6 +401,7 @@ def build_income_breakdown(
     def item_payload(rule: IncomeRule) -> dict[str, Any]:
         item_source = "statement"
         item_note = rule.note
+        source_series: list[str | None] | None = None
         if rule.kind == "computed_gross_profit":
             series = list(gross)
         elif rule.kind == "nonrecurring":
@@ -347,7 +424,7 @@ def build_income_breakdown(
             series = _rule_series(rule, cashflow_index, labels)
             item_source = "cashflow"
         else:
-            series = _rule_series(rule, index, labels)
+            series, source_series = _source_aware_series(rule, index, labels)
         # EPS 本身是每期披露值，累计口径下差分没有经济含义，保留原值。
         if rule.statement != "extracted":
             single = list(series) if rule.kind == "eps" else cumulative_to_single_quarter(labels, series)
@@ -358,6 +435,13 @@ def build_income_breakdown(
         sidx = _latest_index(single)
         latest = series[idx] if idx is not None else None
         latest_single = single[sidx] if sidx is not None else None
+        # 仅年度披露的原文口径（只有 FY、无单季列）：差分不出单季值，
+        # 不能让前端在单季口径下拿年度值冒充单季，需显式标记按年度展示。
+        annual_only = bool(
+            rule.statement == "extracted"
+            and any(v is not None for v in series)
+            and not any(v is not None for v in single)
+        )
         ratio = (
             round(abs(latest) / latest_revenue * 100, 2)
             if latest is not None and latest_revenue and rule.kind != "eps"
@@ -367,6 +451,12 @@ def build_income_breakdown(
             "statement": "财报主表科目", "cashflow": "现金流量表科目",
             "extracted": "财报原文抽取", "computed": "代码计算值",
         }[item_source if rule.kind == "statement" else "computed"]
+        diff_issue = None
+        if rule.statement != "extracted" and rule.kind != "eps":
+            diff_issue = _single_diff_issue(labels, series, source_series)
+        blocking = diff_issue is not None and (
+            rule.display in BRIDGE_BLOCKING_ITEMS or rule.kind == "computed_gross_profit"
+        )
         return {
             "name": rule.display,
             "subgroup": rule.subgroup,
@@ -386,6 +476,10 @@ def build_income_breakdown(
             "source": item_source,
             "source_label": source_label,
             "note": item_note,
+            "single_reliable": not blocking,
+            "single_blocking": blocking,
+            "single_reliability_note": diff_issue,
+            "annual_only": annual_only,
         }
 
     sections: dict[str, Any] = {}
@@ -421,6 +515,7 @@ def build_income_breakdown(
         single = cumulative_to_single_quarter(labels, series)
         idx = _latest_index(series)
         sidx = _latest_index(single)
+        diff_issue = _single_diff_issue(labels, series)
         return {
             "name": rule.display,
             "values": series,
@@ -432,19 +527,32 @@ def build_income_breakdown(
             "latest_single": single[sidx] if sidx is not None else None,
             "latest_single_date": labels[sidx] if sidx is not None else None,
             "yoy": _yoy_single(series, single, labels),
+            "single_reliable": diff_issue is None,
+            "single_blocking": True,
+            "single_reliability_note": diff_issue,
         }
 
     totals = [total_payload(rule) for rule in TOTAL_RULES]
 
     # 利润桥：按市场选科目，每一步带官方小计对照。values 来自同一口径（累计或单季）。
     def build_bridge(use_single: bool) -> dict[str, Any]:
+        unreliable: set[str] = set()
+
         def pick(name: str) -> float | None:
-            series = payloads[name]["single_values"] if use_single else payloads[name]["values"]
+            payload = payloads[name]
+            if use_single and not payload.get("single_reliable", True):
+                unreliable.add(name)
+                return None
+            series = payload["single_values"] if use_single else payload["values"]
             return series[-1] if series else None
 
         def official(name: str) -> float | None:
-            series = next(t for t in totals if t["name"] == name)
-            return (series["single_values"] if use_single else series["values"])[-1] if labels else None
+            total = next(t for t in totals if t["name"] == name)
+            if use_single and not total.get("single_reliable", True):
+                unreliable.add(name)
+                return None
+            series = total["single_values"] if use_single else total["values"]
+            return series[-1] if series else None
 
         steps: list[dict[str, Any]] = []
         if is_hk:
@@ -502,27 +610,37 @@ def build_income_breakdown(
             "period": current_period,
             "steps": steps,
             "basis": "单季值" if use_single else "年初至今累计值",
+            "available": not (use_single and unreliable),
+            "unreliable_steps": sorted(unreliable),
+            "reason": "单季差分口径不可比：" + "、".join(sorted(unreliable)) if unreliable else "",
         }
 
-    # 饼图：净利润归属 + 期间费用结构，均取最新期单季（无单季则回退累计）。
-    def pie_value(name: str) -> float | None:
-        p = payloads.get(name)
-        if not p:
-            return None
-        v = p["single_values"][-1] if p["single_values"] else None
-        return v if v is not None else (p["values"][-1] if p["values"] else None)
+    # 饼图：净利润归属 + 期间费用结构。累计/单季严格分开，由前端按当前口径选择；
+    # 不再隐式优先取单季——否则单季桥被禁用、表格回退累计时，饼图仍停在单季值，
+    # 同一页两个数字互相矛盾。缺值直接留空，不跨口径回退、不补 0。
+    def build_pie(use_single: bool) -> dict[str, Any]:
+        def value_of(name: str) -> float | None:
+            p = payloads.get(name)
+            if not p:
+                return None
+            series = p["single_values"] if use_single else p["values"]
+            return series[-1] if series else None
 
-    attribution = [
-        {"name": "归母净利润", "value": pie_value("归母净利润")},
-        {"name": "少数股东损益", "value": pie_value("少数股东损益")},
-    ]
-    # 饼图只能表达正向构成：财务费用为负时是净利息收入（收益），不塞进费用饼图，
-    # 明细表仍如实显示负值。
-    expense = [
-        {"name": name, "value": pie_value(name)}
-        for name in ("销售费用", "管理费用", "研发费用", "财务费用")
-        if pie_value(name) is not None and pie_value(name) > 0
-    ]
+        attribution = [
+            {"name": "归母净利润", "value": value_of("归母净利润")},
+            {"name": "少数股东损益", "value": value_of("少数股东损益")},
+        ]
+        # 饼图只能表达正向构成：财务费用为负时是净利息收入（收益），不塞进费用饼图，
+        # 明细表仍如实显示负值。
+        expense = [
+            {"name": name, "value": value_of(name)}
+            for name in ("销售费用", "管理费用", "研发费用", "财务费用")
+            if value_of(name) is not None and value_of(name) > 0
+        ]
+        return {
+            "netprofit_attribution": [x for x in attribution if x["value"] is not None],
+            "expense_structure": expense,
+        }
 
     # 对账：利润桥锚点 + 毛利率/净利率，供前端自动暴露缺口。
     reconciliation = []
@@ -535,12 +653,35 @@ def build_income_breakdown(
             "yoy": row["yoy"],
         })
 
+    profit_bridge = build_bridge(False)
+    single_bridge = build_bridge(True)
+
+    # 两套饼图值口径完全分离，并各自带报告期与口径标签，供前端严格按当前口径取用。
+    pie_cumulative = build_pie(False)
+    pie_single = build_pie(True)
+    pie_cumulative.update({"basis": "年初至今累计值", "period": current_period})
+    parent_single = payloads.get("归母净利润", {}).get("latest_single_date")
+    pie_single.update({
+        "basis": "差分单季值",
+        "period": parent_single or current_period,
+        # 单季不可比时，饼图也不得出数（与表格/利润桥同一判定）。
+        "available": bool(single_bridge["available"]),
+    })
+
     notes: list[str] = []
     if not income_rows:
         notes.append("当前标的利润表科目尚未入库。")
     else:
-        notes.append("values 为财报原始累计值（年初至今），single_values 为差分单季值；默认展示单季。")
+        notes.append(
+            "values 为财报原始累计值（年初至今），single_values 为差分单季值；"
+            + ("默认展示累计口径。" if not single_bridge["available"] else "默认展示单季。")
+        )
         notes.append("年度值取该年最后一个已披露报告期的累计数，yearly_quarters 标注披露期数。")
+        if not single_bridge["available"]:
+            notes.append(
+                "单季利润桥已停用：" + single_bridge["reason"]
+                + "；这些科目的年内累计值下降或来源科目变更，差分会把不同列报口径相减。"
+            )
         if not is_hk:
             notes.append("A 股毛利为「营业收入 − 营业成本」计算值；东财原表不披露毛利字段。")
             notes.append("A 股折旧摊销从现金流量表分项取数，单季值由年初至今累计差分，非利润表原科目。")
@@ -553,13 +694,18 @@ def build_income_breakdown(
         "year_labels": year_labels,
         "current_period": current_period,
         "currency": currency,
+        "statement_currency": statement_currency or currency,
         "totals": totals,
         "sections": sections,
-        "profit_bridge": build_bridge(False),
-        "single_profit_bridge": build_bridge(True),
+        "profit_bridge": profit_bridge,
+        "single_profit_bridge": single_bridge,
         "pie": {
-            "netprofit_attribution": [x for x in attribution if x["value"] is not None],
-            "expense_structure": expense,
+            # 兼容旧字段：累计口径（页面默认/单季不可用时的回退口径）。
+            "netprofit_attribution": pie_cumulative["netprofit_attribution"],
+            "expense_structure": pie_cumulative["expense_structure"],
+            # 两套口径严格分离，前端按当前口径选择并展示标签。
+            "cumulative": pie_cumulative,
+            "single": pie_single,
         },
         "reconciliation": reconciliation,
         "notes": notes,

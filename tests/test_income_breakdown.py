@@ -91,6 +91,35 @@ class IncomeBreakdownTest(unittest.TestCase):
         for item in v["pie"]["expense_structure"]:
             self.assertGreater(item["value"], 0)
 
+    def test_pie_keeps_cumulative_and_single_separate(self) -> None:
+        v = build_income_breakdown(self.rows)
+        pie = v["pie"]
+        parent_cum = next(x for x in pie["cumulative"]["netprofit_attribution"]
+                          if x["name"] == "归母净利润")["value"]
+        parent_single = next(x for x in pie["single"]["netprofit_attribution"]
+                             if x["name"] == "归母净利润")["value"]
+        # 累计最新 50；单季最新也是 50（Q1），但两套来自不同序列，不再互相回退。
+        self.assertEqual(parent_cum, 50)
+        self.assertEqual(parent_single, 50)
+        self.assertEqual(pie["cumulative"]["basis"], "年初至今累计值")
+        self.assertEqual(pie["single"]["basis"], "差分单季值")
+        self.assertEqual(pie["cumulative"]["period"], v["current_period"])
+        self.assertIsNotNone(pie["single"]["period"])
+        self.assertTrue(pie["single"]["available"])
+
+    def test_pie_single_disabled_when_bridge_unusable(self) -> None:
+        rows = [
+            {**r, "item_value": 30}
+            if r["report_date"] == "2024-06-30"
+            and r["item_code"] in ("OPERATE_COST", "TOTAL_OPERATE_COST") else r
+            for r in self.rows
+        ]
+        v = build_income_breakdown(rows)
+        self.assertFalse(v["single_profit_bridge"]["available"])
+        self.assertFalse(v["pie"]["single"]["available"])
+        # 单季不可用时，默认字段（累计口径）仍有值供前端回退。
+        self.assertTrue(v["pie"]["netprofit_attribution"])
+
     def test_a_share_depreciation_from_cashflow(self) -> None:
         cashflow = [
             {"report_date": date, "statement_type": "cashflow", "item_code": code,
@@ -139,6 +168,38 @@ class IncomeBreakdownTest(unittest.TestCase):
         self.assertEqual(rnd["values"], [400, 90])
         self.assertEqual(rnd["single_values"], [None, 90])
         self.assertEqual(rnd["source_label"], "财报附注原文披露")
+
+    def test_monotonic_series_keeps_single_bridge(self) -> None:
+        v = build_income_breakdown(self.rows)
+        self.assertTrue(v["single_profit_bridge"]["available"])
+        cost = next(i for i in v["sections"]["revenue"]["items"] if i["name"] == "营业成本")
+        self.assertTrue(cost["single_reliable"])
+
+    def test_cumulative_drop_disables_single_bridge(self) -> None:
+        rows = [
+            {**r, "item_value": 30}
+            if r["report_date"] == "2024-06-30"
+            and r["item_code"] in ("OPERATE_COST", "TOTAL_OPERATE_COST") else r
+            for r in self.rows
+        ]
+        v = build_income_breakdown(rows)
+        bridge = v["single_profit_bridge"]
+        self.assertFalse(bridge["available"])
+        self.assertIn("营业总成本", bridge["unreliable_steps"])
+        cost = next(i for i in v["sections"]["revenue"]["items"] if i["name"] == "营业成本")
+        self.assertIn("累计值下降", cost["single_reliability_note"])
+        self.assertTrue(v["profit_bridge"]["available"])  # 累计桥仍可用
+
+    def test_alias_switch_disables_single_value(self) -> None:
+        rows = [
+            row("2025-03-31", "OTHER_CODE", 10, "溢利其他项目"),
+            row("2025-06-30", "004011997", 20),
+            row("2025-09-30", "004011997", 30),
+        ]
+        v = build_income_breakdown(rows, currency="HKD")
+        item = next(i for i in v["sections"]["other_income"]["items"] if i["name"] == "其他经营项目")
+        self.assertFalse(item["single_reliable"])
+        self.assertIn("累计来源科目变更", item["single_reliability_note"])
 
     def test_hk_aliases_normalized(self) -> None:
         rows = [

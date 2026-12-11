@@ -77,7 +77,8 @@ def build_cashflow_view(symbol: str) -> dict[str, Any]:
             conn, stock_id, balance_labels or result["labels"], code=code
         )
         fcf_history["yearly"] = aggregate_fcf_yearly(
-            fcf_history["labels"], fcf_history["values"], fcf_history["ocf_cumulative"]
+            fcf_history["labels"], fcf_history["values"], fcf_history["ocf_cumulative"],
+            annual_full=fcf_history.get("annual_full"),
         )
         fcf_history["price"] = align_close_at_period_end(kline_rows, fcf_history["labels"])
         fcf_history["yearly"]["price"] = align_close_at_period_end(

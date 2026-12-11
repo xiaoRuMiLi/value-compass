@@ -97,6 +97,31 @@ class TestParseCapexTable(unittest.TestCase):
         # 2021 老口径總計含長期投資，按披露原样取 46.0 亿
         self.assertEqual(r["values_yuan"][0], 4_602_500_000.0)
 
+    def test_early_thousand_yuan_unit(self) -> None:
+        """2018-2019 年报资本开支表以「人民幣千元」披露，须归一到元。"""
+        early = """資本開支
+截至以下日期止三個月
+2018年
+12月31日
+2018年
+9月30日
+（人民幣千元）
+資本開支
+2,252,610
+518,971
+長期投資的支出
+(1)
+528,060
+561,050
+總計
+2,780,670
+1,080,021
+附註："""
+        r = parse_capex_table(early, "annual_report")
+        self.assertTrue(r["available"])
+        # 1,080,021 千元 = 10.80021 亿元（不是 10800 亿）
+        self.assertAlmostEqual(r["values_yuan"][1] / 1e8, 10.80021, places=2)
+
     def test_ignore_capital_commitment_note(self) -> None:
         r = parse_capex_table(_NOTE + "\n" + _Q3, "q3_report")
         self.assertTrue(r["available"])

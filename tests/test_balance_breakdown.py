@@ -264,6 +264,16 @@ class FcfYearlyTest(unittest.TestCase):
         self.assertEqual(result["fcf_quarters"], [2])
         self.assertIsNone(result["ocf"][0])  # 无 OCF 不编造
 
+    def test_annual_full_value_overrides_quarter_sum(self) -> None:
+        """只披露年度现金流的标的（中海油）：全年值直接采用，季度数标 4。"""
+        labels = ["2025-06-30", "2025-12-31"]  # 单季 FCF 序列为空（annual_only）
+        annual_full = {"2025": 974.87}
+        result = aggregate_fcf_yearly(labels, [None, None], [None, 2090.42], annual_full)
+        self.assertEqual(result["values"], [974.87])
+        self.assertEqual(result["fcf_quarters"], [4])  # 完整年度，非 1/4
+        self.assertEqual(result["ocf"], [2090.42])
+        self.assertIn("全年披露值", result["source"])
+
     def test_empty(self) -> None:
         result = aggregate_fcf_yearly([], [], [])
         self.assertEqual(result["labels"], [])

@@ -786,15 +786,22 @@
         card.appendChild(bar);
       }
       (section.items || []).forEach((item, itemIndex) => {
-        const shown = useCumulative
+        // 仅年度披露的原文口径（如海油 DD&A/研发）：无单季值，始终按年度展示，
+        // 不在单季口径下拿年度值冒充单季，也不画空的单季迷你图。
+        const annualOnly = !!item.annual_only;
+        const shown = useCumulative || annualOnly
           ? item.latest
           : (isFlow && item.latest_single != null ? item.latest_single : item.latest);
         if (shown == null) return; // 财报未单列的项不占空间
         const row = el("div", "fx-ratio-row");
-        row.title = "点击迷你走势可放大，叠加股价 K 线与其他科目";
-        row.appendChild(el("span", "fx-ratio-name", item.name));
+        row.title = annualOnly
+          ? "仅年度披露（FY），无单季值；按年报口径展示"
+          : "点击迷你走势可放大，叠加股价 K 线与其他科目";
+        const nameNode = el("span", "fx-ratio-name", item.name);
+        if (annualOnly) nameNode.appendChild(el("small", null, " · 仅年度"));
+        row.appendChild(nameNode);
         // 值序列按同一窗口截断，保留 null 以反映窗口内停更的报告期
-        const series = useCumulative || !isFlow
+        const series = useCumulative || annualOnly || !isFlow
           ? (item.values || []) : (item.single_values || []);
         const windowValues = series.slice(windowStart);
         const pairs = windowValues
@@ -837,14 +844,14 @@
         val.appendChild(el("small", null, "亿 · " + shareLabel + fmtPct(share)));
         // 单季值的最近有值期可能与累计数不同（例如 A 股现金流只在早期披露季度），
         // 必须按实际展示的值标期，不能拿 latest_date 冒充。
-        const valueDate = isFlow && !useCumulative
+        const valueDate = isFlow && !useCumulative && !annualOnly
           ? (item.latest_single_date || item.latest_date) : item.latest_date;
         if (valueDate && data.current_period && valueDate !== data.current_period) {
           val.appendChild(el("small", null, " · 补数 " + fmtPeriod(valueDate)));
         }
         if (valueDate) {
           val.setAttribute("title", "该金额对应报告期：" + fmtPeriod(valueDate) +
-            (isFlow ? "；" + (useCumulative ? "累计口径" : "单季口径") : ""));
+            (isFlow ? "；" + (annualOnly ? "年度口径（FY）" : (useCumulative ? "累计口径" : "单季口径")) : ""));
         }
         row.appendChild(val);
         card.appendChild(row);
@@ -950,9 +957,11 @@
       if (key !== "自由现金流" && key !== "经营现金流" && key !== "期末股价") return;
       openExplanation({ period: params.name, scope: "fcf", stmtType: "", keys: [key] });
     });
-    document.getElementById("fcfHint").textContent = yearly
-      ? "按自然年：FCF 为年内已披露季度合计（不足四季会提示） · OCF 年末累计 · 绿线为年末收盘价（右轴 " + ccy + "）"
-      : "按财报单季：FCF 原文单季值 · OCF 差分单季值 · 绿线为期末收盘价（右轴 " + ccy + "）";
+    document.getElementById("fcfHint").textContent = f.annual_only
+      ? "该标的仅披露年度现金流：FCF 为年报原文 OCF−资本开支全年值 · OCF 年末累计 · 绿线为年末收盘价（右轴 " + ccy + "）"
+      : yearly
+        ? "按自然年：FCF 为年内已披露季度合计（不足四季会提示） · OCF 年末累计 · 绿线为年末收盘价（右轴 " + ccy + "）"
+        : "按财报单季：FCF 原文单季值 · OCF 差分单季值 · 绿线为期末收盘价（右轴 " + ccy + "）";
     document.getElementById("fcfNote").textContent = (src.source || f.source || "") +
       (f.available ? "" : " · 当前标的暂无可抽取的历史 FCF");
   }
@@ -1416,8 +1425,12 @@
   // ===== 利润表：利润桥瀑布图 + 构成饼图 + 分组明细 =====
   function renderIncomeBridge(data) {
     bridgeChart = ensureChart("incomeBridge", bridgeChart);
-    const bridge = state.incomeFrequency === "cumulative"
-      ? (data.profit_bridge || {}) : (data.single_profit_bridge || data.profit_bridge || {});
+    const singleBridge = data.single_profit_bridge || {};
+    // 即使历史状态残留为 single，也绝不渲染已被判定不可比的单季桥。
+    const useSingle = state.incomeFrequency === "single" && singleBridge.available !== false;
+    const bridge = useSingle
+      ? (singleBridge.steps ? singleBridge : (data.profit_bridge || {}))
+      : (data.profit_bridge || {});
     const steps = bridge.steps || [];
     const base = [], delta = [], colors = [];
     let running = 0; // 亿元
@@ -1489,16 +1502,21 @@
     }, true);
   }
 
-  function setPieChart(chart, chartId, parts, palette) {
+  function setPieChart(chart, chartId, parts, palette, basisText) {
     chart = ensureChart(chartId, chart);
     chart.setOption({
       animation: false,
       tooltip: {
         trigger: "item",
         formatter: function (p) {
-          return esc(p.name) + "<br>" + p.value + " 亿元（" + p.percent + "%）";
+          return esc(p.name) + "<br>" + p.value + " 亿元（" + p.percent + "%）" +
+            (basisText ? "<br><span style='color:#94a3b8'>" + esc(basisText) + "</span>" : "");
         },
       },
+      title: basisText ? {
+        text: basisText, left: "center", top: 0,
+        textStyle: { color: "#64748b", fontSize: 10, fontWeight: "normal" },
+      } : undefined,
       legend: { type: "scroll", bottom: 0, textStyle: { color: "#94a3b8", fontSize: 10 } },
       series: [{
         type: "pie", radius: ["35%", "65%"], center: ["50%", "44%"],
@@ -1515,14 +1533,24 @@
 
   function renderIncomePies(data) {
     const pie = data.pie || {};
+    // 与利润桥/表格用同一口径判定：单季不可比时一律回退累计，绝不偷偷用单季饼图值。
+    const singleUsable = data.single_profit_bridge
+      ? data.single_profit_bridge.available !== false : true;
+    const useSingle = state.incomeFrequency === "single" && singleUsable;
+    const chosen = (useSingle ? pie.single : pie.cumulative) || {};
+    const basis = chosen.basis || (useSingle ? "差分单季值" : "年初至今累计值");
+    const period = chosen.period || data.current_period || "-";
+    const basisText = basis + " · 报告期 " + fmtPeriod(period);
     const toPart = (x) => ({ name: x.name, value: Math.round(yi(x.value) || 0) });
     attributionPieChart = setPieChart(
       attributionPieChart, "incomeAttributionPie",
-      (pie.netprofit_attribution || []).map(toPart), ["#1e40af", "#f59e0b"]
+      (chosen.netprofit_attribution || pie.netprofit_attribution || []).map(toPart),
+      ["#1e40af", "#f59e0b"], basisText
     );
     expensePieChart = setPieChart(
       expensePieChart, "incomeExpensePie",
-      (pie.expense_structure || []).map(toPart), ["#dc2626", "#f97316", "#8b5cf6", "#06b6d4"]
+      (chosen.expense_structure || pie.expense_structure || []).map(toPart),
+      ["#dc2626", "#f97316", "#8b5cf6", "#06b6d4"], basisText
     );
   }
 
@@ -1567,10 +1595,13 @@
     bindIncomeChartClick(bridgeChart, nameToKey);
     bindIncomeChartClick(attributionPieChart, nameToKey);
     bindIncomeChartClick(expensePieChart, nameToKey);
+    const incomeSingleUsable = data.single_profit_bridge
+      ? data.single_profit_bridge.available !== false : true;
     document.getElementById("incomeMeta").textContent =
       "报告期 " + (data.labels.length ? data.labels[data.labels.length - 1] : "-") +
-      " · 币种 " + (data.currency || "-") + " · 共 " + data.labels.length + " 期 · 当前" +
-      (state.incomeFrequency === "cumulative" ? "累计口径" : "单季口径");
+      " · 财报币种 " + (data.statement_currency || data.currency || "-") +
+      " · 共 " + data.labels.length + " 期 · 当前" +
+      (state.incomeFrequency === "cumulative" || !incomeSingleUsable ? "累计口径" : "单季口径");
     document.getElementById("incomeNote").textContent = (data.notes || []).join("；");
   }
 
@@ -1778,6 +1809,18 @@
     try {
       const data = await getJSON("/api/stock/" + symbol + "/cashflow-breakdown");
       state.cashflowData = data;
+      // 仅披露年度现金流的标的（如中海油）：强制年度 FCF 口径并禁用单季按钮，
+      // 避免空白单季图被误读为数据缺失。
+      const fcf = data.fcf_history || {};
+      const annualOnly = !!fcf.annual_only;
+      document.querySelectorAll("#fcfFreqSwitch button").forEach((button) => {
+        button.disabled = annualOnly && button.dataset.freq !== "year";
+        if (annualOnly && button.dataset.freq === "year") {
+          document.querySelectorAll("#fcfFreqSwitch button").forEach((b) => b.classList.remove("active"));
+          button.classList.add("active");
+          state.fcfFrequency = "year";
+        }
+      });
       renderCashflowViews();
       renderFcf(data);
     } catch (error) {
@@ -1790,6 +1833,18 @@
     try {
       const data = await getJSON("/api/stock/" + symbol + "/income-breakdown");
       state.incomeData = data;
+      // 单季差分若被代码判定为口径不可比，禁用该切换并强制回到财报累计口径。
+      const singleUnavailable = data.single_profit_bridge && data.single_profit_bridge.available === false;
+      const singleBtn = document.querySelector('#incomeFreqSwitch button[data-freq="single"]');
+      const cumulativeBtn = document.querySelector('#incomeFreqSwitch button[data-freq="cumulative"]');
+      if (singleBtn && cumulativeBtn) {
+        singleBtn.disabled = !!singleUnavailable;
+        singleBtn.title = singleUnavailable
+          ? (data.single_profit_bridge.reason || "单季差分口径不可比") : "";
+        if (singleUnavailable) state.incomeFrequency = "cumulative";
+        singleBtn.classList.toggle("active", !singleUnavailable && state.incomeFrequency === "single");
+        cumulativeBtn.classList.toggle("active", singleUnavailable || state.incomeFrequency === "cumulative");
+      }
       renderIncomeViews();
     } catch (error) {
       showError("incomeMeta", error);
@@ -1896,6 +1951,7 @@
     // 利润表单季/累计切换：瀑布图、饼图、明细与当前弹窗同步换口径
     document.querySelectorAll("#incomeFreqSwitch button").forEach((button) => {
       button.addEventListener("click", function () {
+        if (button.disabled) return;
         document.querySelectorAll("#incomeFreqSwitch button").forEach((b) => b.classList.remove("active"));
         button.classList.add("active");
         state.incomeFrequency = button.dataset.freq;

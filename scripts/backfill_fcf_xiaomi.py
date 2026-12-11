@@ -60,7 +60,7 @@ def main() -> None:
             docs = []
             doc_rows = conn.execute(
                 "SELECT doc_type, period, source_url, local_path FROM documents "
-                "WHERE stock_id = ? AND period >= '2021' ORDER BY period, doc_type",
+                "WHERE stock_id = ? ORDER BY period, doc_type",
                 (stock_id,),
             ).fetchall()
             for doc_type, period, url, local_path in doc_rows:

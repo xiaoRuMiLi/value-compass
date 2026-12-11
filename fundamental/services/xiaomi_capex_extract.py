@@ -33,10 +33,17 @@ def _clean_lines(text: str) -> list[str]:
     return [line.strip() for line in text.replace("\r\n", "\n").split("\n")]
 
 
-def _to_yuan(token: str) -> float | None:
-    """百万元文本 → 元。失败返回 None，不返回 0。"""
+def _unit_multiplier(head_text: str) -> float:
+    """表头单位 → 元的乘数：2018-2019 用「人民幣千元」，2020 起「人民幣百萬元」。"""
+    if "千元" in head_text:
+        return 1_000.0
+    return 1_000_000.0  # 默认百万元
+
+
+def _to_yuan(token: str, multiplier: float = 1_000_000.0) -> float | None:
+    """原文数值 → 元（按表头单位归一化）。失败返回 None，不返回 0。"""
     try:
-        return float(token.replace(",", "")) * 1_000_000
+        return float(token.replace(",", "")) * multiplier
     except (ValueError, TypeError):
         return None
 
@@ -95,12 +102,14 @@ def parse_capex_table(raw: str, doc_type: str) -> dict[str, Any]:
         elif nums:
             break  # 数字段结束
 
-    # 判别单季/半年口径：看表头「止三個月」/「止六個月」
+    # 判别单季/半年口径与单位：早年（2018-2019）资本开支表用「人民幣千元」，
+    # 2020 起用「人民幣百萬元」，不区分会把千元放大 1000 倍。
     head_text = "\n".join(chosen[: total_idx + 1])
     is_half = "止六個月" in head_text or "止六个月" in head_text
     kind = "half" if (doc_type == "semi_report" or is_half) else "quarter"
+    multiplier = _unit_multiplier(head_text)
 
-    out["values_yuan"] = [_to_yuan(n) for n in nums[:4]]
+    out["values_yuan"] = [_to_yuan(n, multiplier) for n in nums[:4]]
     out["kind"] = kind
     out["quote"] = "\n".join(chosen[total_idx : total_idx + 1 + len(nums)])
     out["available"] = any(v is not None for v in out["values_yuan"])

@@ -503,15 +503,20 @@ def aggregate_fcf_yearly(
     labels: list[str],
     values: list[float | None],
     ocf: list[float | None],
+    annual_full: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """把单季 FCF / 年内累计 OCF 序列按自然年聚合为「全年口径」的纯计算。
 
-    口径对齐很关键：财报原文抽取的 FCF 是**单季值**，财务主表的 OCF 是**年内累计值**
+    口径对齐很关键：财报原文抽取的 FCF 通常是**单季值**，财务主表的 OCF 是**年内累计值**
     （Q1/H1/前三季/全年累加）。所以年度模式下：
       - FCF：该年所有已披露单季值相加（缺季时只累加有值的季度，并用 fcf_quarters 标注）
       - OCF：取该年最后一个有值报告期（通常是年报）的累计值，即全年 OCF
 
-    本函数只消费普通 list，不读库、不调 LLM。
+    部分标的（如中海油）只披露年度现金流，无法拆单季。这类年份通过 annual_full
+    传入「年份 -> 全年 FCF（亿元）」，直接作为该年 FCF 值，且季度数标记为 4（完整年度），
+    避免被前端误标成「1/4 非完整年度」。annual_full 优先级高于单季累加。
+
+    本函数只消费普通 dict/list，不读库、不调 LLM。
     """
     years: dict[str, dict[str, list[float]]] = {}
     for i, label in enumerate(labels):
@@ -526,21 +531,30 @@ def aggregate_fcf_yearly(
         if ocf_value is not None:
             bucket["ocf"].append(float(ocf_value))
 
+    full = annual_full or {}
+    all_years = set(years) | set(full)
     year_labels: list[str] = []
     fcf_values: list[float | None] = []
     ocf_values: list[float | None] = []
     fcf_quarters: list[int] = []
-    for year in sorted(years):
-        bucket = years[year]
+    for year in sorted(all_years):
+        bucket = years.get(year, {"fcf": [], "ocf": []})
         year_labels.append(f"{year}年")
-        fcf_values.append(round(sum(bucket["fcf"]), 2) if bucket["fcf"] else None)
+        if year in full:
+            fcf_values.append(round(float(full[year]), 2))
+            fcf_quarters.append(4)  # 年报原文全年值，视为完整年度
+        else:
+            fcf_values.append(round(sum(bucket["fcf"]), 2) if bucket["fcf"] else None)
+            fcf_quarters.append(len(bucket["fcf"]))
         ocf_values.append(round(bucket["ocf"][-1], 2) if bucket["ocf"] else None)
-        fcf_quarters.append(len(bucket["fcf"]))
 
+    source = "FCF 为该年已披露单季值之和；OCF 为年内累计口径取年末值（亿元）"
+    if full:
+        source += "；标注为全年披露值的年份直接用年报原文 OCF−资本开支（全年口径，非季度累加）"
     return {
         "labels": year_labels,
         "values": fcf_values,
         "ocf": ocf_values,
         "fcf_quarters": fcf_quarters,
-        "source": "FCF 为该年已披露单季值之和；OCF 为年内累计口径取年末值（亿元）",
+        "source": source,
     }

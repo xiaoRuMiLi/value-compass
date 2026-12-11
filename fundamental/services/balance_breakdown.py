@@ -131,9 +131,18 @@ def _fcf_history(
     values = []
     ocf_values = []
     quotes = []
+    annual_full: dict[str, float] = {}  # 全年披露值（只披露年度现金流的标的，如中海油）
     for label in labels:
         fcf = fcf_by_date.get(label)
-        values.append(round(fcf["value_cny"] / 1e8, 2) if fcf and fcf["value_cny"] is not None else None)
+        is_annual = bool(fcf and fcf["status"] == "derived_annual")
+        # 全年值不能塞进单季序列（否则年末柱子被误读成 Q4 单季）；只在年度聚合用。
+        if is_annual:
+            values.append(None)
+            year = str(label)[:4]
+            if fcf and fcf["value_cny"] is not None:
+                annual_full[year] = round(fcf["value_cny"] / 1e8, 2)
+        else:
+            values.append(round(fcf["value_cny"] / 1e8, 2) if fcf and fcf["value_cny"] is not None else None)
         ocf = ocf_by_date.get(label)
         if ocf is None:
             ocf = stmt_ocf_by_date.get(label)
@@ -148,16 +157,22 @@ def _fcf_history(
     derived = any(
         r["status"] == "derived" for r in fcf_rows
     ) if fcf_rows else False
-    if derived:
+    if annual_full:
+        source = (
+            "中海油仅披露年度现金流：FCF 为年报原文 OCF−资本开支的全年值（亿元），"
+            "无单季披露故单季图留空；"
+        )
+        source += "OCF 为财报累计口径年末值（亿元）"
+    elif derived:
         source = "现金流量表科目差分推导单季 FCF（OCF − 资本开支，单位亿元）；"
         if code == "01810":
             source += (
                 "小米资本开支取财报「资本开支」表總計行：2021-2023 含长期投资支出，"
                 "2024 起为纯分部口径，跨年不可直接比较；"
             )
+        source += "OCF 为累计数差分出的单季值（亿元）"
     else:
-        source = "港股财报原文披露单季 FCF（亿元）；"
-    source += "OCF 为累计数差分出的单季值（亿元）"
+        source = "港股财报原文披露单季 FCF（亿元）；OCF 为累计数差分出的单季值（亿元）"
     return {
         "labels": labels,
         "values": values,
@@ -165,7 +180,9 @@ def _fcf_history(
         "ocf_cumulative": ocf_values,
         "quotes": quotes,
         "source": source,
-        "available": any(v is not None for v in values),
+        "available": any(v is not None for v in values) or bool(annual_full),
+        "annual_full": annual_full,
+        "annual_only": bool(annual_full) and not any(v is not None for v in values),
     }
 
 
@@ -235,7 +252,8 @@ def build_balance_view(symbol: str) -> dict[str, Any]:
         # 历史 FCF 用拆解后的报告期对齐（与三大表同一 x 轴）
         fcf_history = _fcf_history(conn, stock_id, result["labels"], code=code)
         fcf_history["yearly"] = aggregate_fcf_yearly(
-            fcf_history["labels"], fcf_history["values"], fcf_history["ocf_cumulative"]
+            fcf_history["labels"], fcf_history["values"], fcf_history["ocf_cumulative"],
+            annual_full=fcf_history.get("annual_full"),
         )
         # 现金流图叠加股价折线：季度和年度各自按期末日对齐收盘价（纯计算层完成）
         kline_rows = [
