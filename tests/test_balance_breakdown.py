@@ -52,6 +52,29 @@ class AShareAliasTest(unittest.TestCase):
         )
         self.assertEqual(goodwill["latest"], 7)
 
+    def test_hk_ppe_and_a_share_fixed_plus_oil_gas_are_comparable(self) -> None:
+        """港股 PP&E 含油气资产，A 股拆两行；合并后时序不得出现假断层。"""
+        def row(date: str, name: str, code: str, value: float) -> dict:
+            return {
+                "report_date": date, "item_name": name, "item_code": code,
+                "item_value": value, "statement_type": "balance",
+            }
+
+        rows = [
+            row("2017-12-31", "物业厂房及设备", "FIXED_ASSET", 3958.68),
+            row("2018-12-31", "固定资产", "FIXED_ASSET", 22.94),
+            row("2018-12-31", "油气资产", "OIL_GAS_ASSET", 4097.06),
+        ]
+        result = build_balance_breakdown(rows, currency="CNY")
+        ppe = next(
+            i for i in result["sections"]["assets_noncurrent"]["items"]
+            if i["name"] == "物业厂房及设备"
+        )
+        self.assertEqual(len(ppe["values"]), 2)
+        self.assertAlmostEqual(ppe["values"][0], 3958.68)
+        self.assertAlmostEqual(ppe["values"][1], 4120.0)
+        self.assertIn("固定资产+油气资产", ppe["caliber_note"])
+
 
 class BalanceBreakdownTest(unittest.TestCase):
     def setUp(self) -> None:

@@ -41,7 +41,7 @@ RATIO_GROUPS: dict[str, tuple[str, list[tuple[str, str, str, str]]]] = {
             ("inventory_turnover", "存货周转率", "营业成本 / 平均存货", "次"),
             ("receivable_turnover", "应收账款周转率", "营业收入 / 平均应收账款", "次"),
             ("current_asset_turnover", "流动资产周转率", "营业收入 / 平均流动资产", "次"),
-            ("fixed_asset_turnover", "固定资产周转率", "营业收入 / 平均固定资产", "次"),
+            ("fixed_asset_turnover", "固定资产周转率", "营业收入 / 平均(固定资产+油气资产)", "次"),
             ("total_asset_turnover", "总资产周转率", "营业收入 / 平均总资产", "次"),
         ],
     ),
@@ -212,6 +212,11 @@ def _ratio_value(
     def mean(code: str) -> float | None:
         return _avg(item.get(code), prior.get(code))
 
+    def mean_sum(*codes: str) -> float | None:
+        """同一经济口径拆成多行时合并（A 股固定资产+油气资产=港股 PP&E）。"""
+        parts = [value for code in codes if (value := _avg(item.get(code), prior.get(code))) is not None]
+        return sum(parts) if parts else None
+
     def divide(numerator: float | None, denominator: float | None) -> float | None:
         if numerator is None or denominator in (None, 0):
             return None
@@ -241,7 +246,7 @@ def _ratio_value(
     if key == "current_asset_turnover":
         return divide(raw("OPERATE_INCOME"), mean("TOTAL_CURRENT_ASSETS"))
     if key == "fixed_asset_turnover":
-        return divide(raw("OPERATE_INCOME"), mean("FIXED_ASSET"))
+        return divide(raw("OPERATE_INCOME"), mean_sum("FIXED_ASSET", "OIL_GAS_ASSET"))
     if key == "total_asset_turnover":
         return divide(raw("OPERATE_INCOME"), mean("TOTAL_ASSETS"))
     if key == "ocf":

@@ -124,7 +124,8 @@ def analyze_assets(balance: dict[str, Any]) -> dict[str, Any]:
     return {
         "total_assets": get("TOTAL_ASSETS"),
         "current_assets": get("TOTAL_CURRENT_ASSETS"),
-        "fixed_assets": get("FIXED_ASSET"),
+        # 油气开采企业 A 股把 PP&E 拆成固定资产 + 油气资产，不能只看固定资产。
+        "fixed_assets": subtotal(("FIXED_ASSET", "OIL_GAS_ASSET"))[0],
         "intangible_assets": get("INTANGIBLE_ASSET"),
         "equity_investments": equity,
         "financial_investments": financial,

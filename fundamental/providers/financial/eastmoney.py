@@ -90,6 +90,9 @@ _STATEMENT_FIELDS = {
         "OTHER_CURRENT_ASSET": "其他流动资产",
         "TOTAL_CURRENT_ASSETS": "流动资产合计",
         "FIXED_ASSET": "固定资产",
+        # 油气开采企业单列油气资产，与固定资产共同构成港股「物业厂房及设备」；
+        # 不采该字段会让海油 A 股 PP&E 只剩 2~80 亿元，与早年港股 4000 亿口径断层。
+        "OIL_GAS_ASSET": "油气资产",
         "CIP": "在建工程",
         "INTANGIBLE_ASSET": "无形资产",
         "GOODWILL": "商誉",

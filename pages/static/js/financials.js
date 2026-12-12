@@ -1033,7 +1033,8 @@
     document.getElementById("detailMeta").textContent =
       "最新 " + fmtYi(shown) + " 亿（" + fmtPeriod(shownDate) + "） · 占" +
       shareBase + " " + fmtPct(share) +
-      " · 币种 " + (data && data.currency ? data.currency : "-");
+      " · 币种 " + (data && data.currency ? data.currency : "-") +
+      (item.caliber_note ? " · " + item.caliber_note : "");
     document.getElementById("detailOverlayPanel").hidden = true;
     buildOverlayList();
     renderDetail();

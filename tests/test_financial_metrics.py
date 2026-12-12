@@ -107,6 +107,33 @@ class FinancialMetricsTest(unittest.TestCase):
         self.assertEqual(ocf["scale"], 1e8)
         self.assertEqual(ocf["values"][0], 12.0)
 
+    def test_fixed_asset_turnover_includes_oil_gas_asset(self):
+        """油气开采企业 PP&E 拆成固定资产+油气资产，周转率分母不能漏油气资产。"""
+        rows = STATEMENTS + [
+            {
+                "report_date": "2024-03-31",
+                "report_type": "Q1",
+                "statement_type": "balance",
+                "item_code": "OIL_GAS_ASSET",
+                "item_name": "油气资产",
+                "item_value": 100.0,
+            },
+            {
+                "report_date": "2024-03-31",
+                "report_type": "Q1",
+                "statement_type": "income",
+                "item_code": "OPERATE_INCOME",
+                "item_name": "营业收入",
+                "item_value": 100.0,
+            },
+        ]
+        result = build_dashboard(REPORTS, rows, frequency="quarter")
+        turnover = next(
+            item for item in result["ratios"]["operation"]["items"]
+            if item["key"] == "fixed_asset_turnover"
+        )
+        self.assertAlmostEqual(turnover["values"][0], 100 / 300 * 4)
+
     def test_fcf_injection_lands_on_matching_period(self):
         result = build_dashboard(
             REPORTS, STATEMENTS, frequency="quarter", fcf_by_period={"2024Q2": 42.0}

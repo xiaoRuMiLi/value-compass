@@ -33,6 +33,10 @@ class ItemRule:
     # 仅港股展示：A 股该科目被并入其他合计项（如应付股利含在「其他应付款合计」内），
     # 单独列示会重复计数。
     hk_only: bool = False
+    # 同一经济口径的多科目相加：如 A 股「固定资产」+「油气资产」= 港股
+    # 「物业厂房及设备」。某期任一科目有值即相加（缺失项按 0），否则回退到 names。
+    # 用于消除港 A 披露科目拆分不同导致的时序断层，不是把不同含义的科目硬加。
+    sum_names: tuple[str, ...] = ()
 
 
 # 汇总项：只用于总览与占比分母，不进明细列表
@@ -107,8 +111,11 @@ ITEM_RULES: tuple[ItemRule, ...] = (
              "assets_noncurrent", "存款理财", "deposit"),
     ItemRule("投资物业", ("投资物业", "INVEST_REALESTATE"),
              "assets_noncurrent", "固定资产及投资物业", "other_invest"),
+    # 港股「物业厂房及设备」含油气资产；A 股拆成「固定资产」+「油气资产」两行。
+    # 各报告期按 sum_names 合并，避免海油 2018 年前后从 4000 亿骤降到 20 亿的假断层。
     ItemRule("物业厂房及设备", ("物业厂房及设备", "固定资产", "FIXED_ASSET"),
-             "assets_noncurrent", "固定资产及投资物业"),
+             "assets_noncurrent", "固定资产及投资物业",
+             sum_names=("FIXED_ASSET", "OIL_GAS_ASSET")),
     ItemRule("在建工程", ("在建工程", "CIP"), "assets_noncurrent", "固定资产及投资物业"),
     ItemRule("土地使用权", ("土地使用权",), "assets_noncurrent", "固定资产及投资物业"),
     ItemRule("无形资产", ("无形资产", "INTANGIBLE_ASSET"), "assets_noncurrent", "无形资产及其他"),
@@ -217,9 +224,21 @@ def _value_index(rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
 
 
 def _rule_series(rule: ItemRule, index: dict[str, dict[str, float]], labels: list[str]) -> list[float | None]:
-    """一个展示项在每个报告期的取值：按别名顺序取第一个有值者，天然去重。"""
+    """一个展示项在每个报告期的取值：按别名顺序取第一个有值者，天然去重。
+
+    有 sum_names 时优先相加：港 A 同一经济科目披露拆分不同（港股一行含油气资产，
+    A 股拆成固定资产+油气资产），不合并会造成跨市场时序断层。
+    """
     series: list[float | None] = []
+    # 本函数被 income/cashflow 的 Rule 复用，它们没有 sum_names 字段。
+    sum_names = getattr(rule, "sum_names", ())
     for label in labels:
+        if sum_names:
+            parts = [index.get(name, {}).get(label) for name in sum_names]
+            present = [part for part in parts if part is not None]
+            if present:
+                series.append(sum(present))
+                continue
         value = None
         for name in rule.names:
             candidate = index.get(name, {}).get(label)
@@ -331,8 +350,17 @@ def build_balance_breakdown(
             if display_latest is not None and latest_assets
             else None
         )
+        # 跨市场口径说明：海油早年港股 PP&E 含油气资产，A 股拆成两行，
+        # 合并后才可比；只有库内确实出现油气资产科目时才提示，避免干扰其他公司。
+        caliber_note = None
+        if rule.sum_names and index.get("OIL_GAS_ASSET"):
+            caliber_note = (
+                "港A可比口径：港股=物业厂房及设备（含油气资产）；"
+                "A股=固定资产+油气资产"
+            )
         return {
             "name": rule.display,
+            "caliber_note": caliber_note,
             "subgroup": rule.subgroup,
             "invest_class": rule.invest_class,
             "values": series,
