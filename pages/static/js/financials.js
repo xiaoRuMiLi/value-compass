@@ -204,7 +204,7 @@
       path + '"></polyline></svg>';
   }
 
-  function tooltip(labels, kline, bars, barName, barUnit, barScale, hintFn) {
+  function tooltip(labels, kline, bars, barName, barUnit, barScale, hintFn, caliber) {
     return function (params) {
       const arr = Array.isArray(params) ? params : [params];
       if (!arr.length) return "";
@@ -220,10 +220,15 @@
         ? esc(bar.period_start) + " ~ " + esc(bar.period_end) +
           (bar.trading_days ? "（" + bar.trading_days + " 个交易日）" : "")
         : "对应报告期";
+      const cal = caliber && caliber[label];
       const lines = [
         '<div style="font-weight:600;margin-bottom:4px">' + esc(label) +
           "　<span style=\"font-weight:400;color:#64748b\">财报周期 " + period + "</span></div>",
       ];
+      if (cal) {
+        lines.push('<div style="color:#b45309;background:#fffbeb;border-left:3px solid #f59e0b;' +
+          'padding:3px 6px;margin-bottom:4px">口径提示：' + esc(cal) + "</div>");
+      }
       if (bar) {
         lines.push('<div style="color:#64748b">季度K线 开 ' + bar.open + " 收 " + bar.close +
           " 低 " + bar.low + " 高 " + bar.high + "</div>");
@@ -250,7 +255,7 @@
   }
 
   // 上方 K 线与下方柱形共用报告期 x 轴，缩放联动。
-  function chartOption(labels, kline, barValues, barName, barUnit, barScale, hintFn) {
+  function chartOption(labels, kline, barValues, barName, barUnit, barScale, hintFn, caliber) {
     return {
       animation: false,
       grid: [
@@ -281,7 +286,7 @@
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "cross", link: [{ xAxisIndex: "all" }] },
-        formatter: tooltip(labels, kline, barValues, barName, barUnit, barScale, hintFn),
+        formatter: tooltip(labels, kline, barValues, barName, barUnit, barScale, hintFn, caliber),
         extraCssText: "max-width:420px;white-space:normal;",
       },
       series: [
@@ -294,7 +299,14 @@
         },
         {
           name: barName, type: "bar", xAxisIndex: 1, yAxisIndex: 1,
-          data: barValues.map((v) => { const s = scaled(v, barScale); return s == null ? "-" : s; }),
+          // 半年口径退化期用琥珀色，与真单季蓝色区分；tooltip 注明口径。
+          data: barValues.map((v, i) => {
+            const s = scaled(v, barScale);
+            if (s == null) return "-";
+            return caliber && caliber[labels[i]]
+              ? { value: s, itemStyle: { color: "#f59e0b" } }
+              : s;
+          }),
           itemStyle: { color: "#3b82f6", borderRadius: [2, 2, 0, 0] },
         },
       ],
@@ -351,7 +363,8 @@
     dashChart = ensureChart("dashboardChart", dashChart);
     dashChart.setOption(chartOption(
       data.labels, data.kline, metric.values, metric.name, metric.unit, metric.scale,
-      function (label) { return cachedHint("primary", "", [metric.key], label); }
+      function (label) { return cachedHint("primary", "", [metric.key], label); },
+      data.period_caliber
     ), true);
     bindPeriodClick(dashChart, data.labels, function (index) {
       openExplanation({
@@ -361,8 +374,10 @@
         keys: [metric.key],
       });
     });
+    const caliberCount = Object.keys(data.period_caliber || {}).length;
     document.getElementById("dashHint").textContent =
-      "共 " + data.labels.length + " 期 · 当前：" + metric.name;
+      "共 " + data.labels.length + " 期 · 当前：" + metric.name +
+      (caliberCount ? " · " + caliberCount + " 期为半年口径（琥珀色，见提示）" : "");
     document.getElementById("dashboardNote").textContent = (data.notes || []).join(" ");
   }
 
@@ -391,7 +406,8 @@
     stmtChart = ensureChart("statementChart", stmtChart);
     stmtChart.setOption(chartOption(
       data.labels, data.kline, metric.values, metric.name, metric.unit, metric.scale,
-      function (label) { return cachedHint("statement", state.stmtType, [metric.key], label); }
+      function (label) { return cachedHint("statement", state.stmtType, [metric.key], label); },
+      data.period_caliber
     ), true);
     bindPeriodClick(stmtChart, data.labels, function (index) {
       openExplanation({

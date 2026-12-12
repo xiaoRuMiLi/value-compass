@@ -10,8 +10,8 @@
 写入范围
 --------
 - 只取 report_date < 2018-12-31 的报告期（1999-2017，约 39 期），不覆盖 A 股已有数据。
-- 只写 financials 主要指标；不写 statement_items（港 A 科目编码体系不同，
-  混入会污染三大表拆解）。早年逐科目数据缺失属正常，不写 0。
+- 本脚本只写 financials 主要指标；三大报表逐科目由
+  backfill_cnooc_early_statements.py 补齐（analysis 层已内置港 A 科目别名兼容）。
 - 幂等：UNIQUE(stock_id, report_date, report_type) + INSERT OR IGNORE。
 
 用法：
@@ -98,7 +98,7 @@ def main() -> None:
         print(f"早期报告期：{dates[0]} ~ {dates[-1]}（{len(early)} 期）")
         print(f"补齐前 {before} 期 → 补齐后 {after} 期，新增 {after-before} 期")
         print("来源：港股 00883.HK（东财 RPT_HKF10_FN_MAININDICATOR），与 A 股同合并报表口径")
-        print("说明：仅补主要指标，三大报表逐科目仍以 A 股披露为准（港 A 科目编码不同）")
+        print("说明：仅补主要指标；三大报表逐科目请运行 backfill_cnooc_early_statements.py")
     finally:
         conn.close()
 

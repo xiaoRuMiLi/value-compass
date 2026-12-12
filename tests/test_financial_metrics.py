@@ -115,6 +115,32 @@ class FinancialMetricsTest(unittest.TestCase):
         self.assertEqual(fcf["values"], [None, 42.0, None, None])
         self.assertEqual(fcf["unit"], "亿元")
 
+    def test_half_year_fallback_for_early_h1_fy_only_years(self):
+        """早年只披露半年报时按半年口径退化，且标注非单季，不留空柱。"""
+        reports = [
+            _report("2019-06-30", "H1"),  # 营收 250 / 净利 30
+            _report("2019-12-31", "FY"),  # 营收 600 / 净利 80
+        ]
+        result = build_dashboard(reports, STATEMENTS, frequency="quarter")
+        self.assertIn("2019Q2", result["labels"])
+        self.assertIn("2019Q4", result["labels"])
+        np = result["primary"][0]
+        idx2 = result["labels"].index("2019Q2")
+        idx4 = result["labels"].index("2019Q4")
+        self.assertEqual(np["values"][idx2], 30.0)  # H1 上半年累计
+        self.assertEqual(np["values"][idx4], 50.0)  # FY-H1 下半年累计
+        rev = next(x for x in result["primary"] if x["key"] == "revenue")
+        self.assertEqual(rev["values"][idx2], 250.0)
+        self.assertEqual(rev["values"][idx4], 350.0)
+        cal = result["period_caliber"]
+        self.assertIn("非单季", cal["2019Q2"])
+        self.assertIn("非单季", cal["2019Q4"])
+
+    def test_full_quarter_year_has_no_caliber_mark(self):
+        """有完整季报的年份不触发退化，口径标注为空。"""
+        result = build_dashboard(REPORTS, STATEMENTS, frequency="quarter")
+        self.assertEqual(result["period_caliber"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

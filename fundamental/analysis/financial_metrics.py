@@ -97,7 +97,13 @@ def _index_values(rows: list[dict[str, Any]], value_key: str) -> dict[tuple[str,
 
 
 def _quarter_values(index: dict[tuple[str, str], float]) -> dict[str, float | None]:
-    """把累计口径还原为单季：Q1 直取，Q2=H1-Q1，Q3=Q3累计-H1，Q4=全年-Q3累计。"""
+    """把累计口径还原为单季：Q1 直取，Q2=H1-Q1，Q3=Q3累计-H1，Q4=全年-Q3累计。
+
+    早年只披露半年报（港股常见，无 Q1/Q3）时无法还原单季。此时按半年口径退化
+    展示，而不是留空：Q2=H1 上半年累计、Q4=FY-H1 下半年累计；只有年报的年份
+    Q4 直接取全年。退化期的口径标注由 build_dashboard 按报告期结构统一生成
+    （不在此处按单个指标写，避免多指标互相覆盖）。有完整季报的年份走原逻辑。
+    """
 
     years = sorted({year for year, _ in index})
     values: dict[str, float | None] = {}
@@ -106,11 +112,63 @@ def _quarter_values(index: dict[tuple[str, str], float]) -> dict[str, float | No
         h1 = index.get((year, "H1"))
         q3 = index.get((year, "Q3"))
         fy = index.get((year, "FY"))
-        values[f"{year}Q1"] = q1
-        values[f"{year}Q2"] = None if q1 is None or h1 is None else h1 - q1
-        values[f"{year}Q3"] = None if h1 is None or q3 is None else q3 - h1
-        values[f"{year}Q4"] = None if q3 is None or fy is None else fy - q3
+        has_full = q1 is not None and h1 is not None and q3 is not None and fy is not None
+        if has_full:
+            values[f"{year}Q1"] = q1
+            values[f"{year}Q2"] = h1 - q1
+            values[f"{year}Q3"] = q3 - h1
+            values[f"{year}Q4"] = fy - q3
+            continue
+        # 半年口径退化：只在缺季报时触发，避免污染有完整季报的年份。
+        values[f"{year}Q1"] = q1  # 若单独披露过 Q1 仍直取（真单季）
+        if q1 is not None and h1 is not None:
+            values[f"{year}Q2"] = h1 - q1  # 有 Q1 就能算真单季 Q2
+        elif h1 is not None:
+            values[f"{year}Q2"] = h1  # 上半年累计（半年口径）
+        else:
+            values[f"{year}Q2"] = None
+        if h1 is not None and q3 is not None:
+            values[f"{year}Q3"] = q3 - h1
+        else:
+            values[f"{year}Q3"] = None
+        if q3 is not None and fy is not None:
+            values[f"{year}Q4"] = fy - q3
+        elif h1 is not None and fy is not None:
+            values[f"{year}Q4"] = fy - h1  # 下半年累计（半年口径）
+        elif fy is not None:
+            values[f"{year}Q4"] = fy  # 全年（仅有年报）
+        else:
+            values[f"{year}Q4"] = None
     return values
+
+
+def _quarter_caliber(reports: list[dict[str, Any]]) -> dict[str, str]:
+    """按报告期结构标注哪些单季值是半年口径退化出来的，与具体指标无关。"""
+    by_year: dict[str, set[str]] = {}
+    for row in reports:
+        date = str(row.get("report_date") or "")[:10]
+        rtype = str(row.get("report_type") or "")
+        if len(date) == 10 and rtype in _QUARTER_TYPES:
+            by_year.setdefault(date[:4], set()).add(rtype)
+    caliber: dict[str, str] = {}
+    for year, types in by_year.items():
+        has_q1 = "Q1" in types
+        has_h1 = "H1" in types
+        has_q3 = "Q3" in types
+        has_fy = "FY" in types
+        full = has_q1 and has_h1 and has_q3 and has_fy
+        if full:
+            continue  # 完整季报，真单季，不标注
+        # Q2：有 Q1+H1 才是真单季；只有 H1 是上半年累计
+        if has_h1 and not has_q1:
+            caliber[f"{year}Q2"] = "上半年累计（半年报口径，非单季）"
+        # Q4：有 Q3+FY 才是真单季；H1+FY 是下半年累计；只有 FY 是全年
+        if has_fy and not has_q3:
+            if has_h1:
+                caliber[f"{year}Q4"] = "下半年累计（全年−上半年，半年报口径，非单季）"
+            else:
+                caliber[f"{year}Q4"] = "全年值（仅披露年报，非单季）"
+    return caliber
 
 
 def _annual_values(index: dict[tuple[str, str], float]) -> dict[str, float | None]:
@@ -230,13 +288,23 @@ def build_dashboard(
     """生成财务全景序列；frequency 取 `quarter`（单季）或 `annual`（年报）。"""
 
     annual = frequency == "annual"
-    transform = _annual_values if annual else _quarter_values
+    # 单季模式按报告期结构统一标注半年口径退化期，与具体指标无关（避免多指标互相覆盖）。
+    period_caliber: dict[str, str] = {} if annual else _quarter_caliber(reports)
+
+    def transform(index: dict[tuple[str, str], float]) -> dict[str, float | None]:
+        """流量科目：年报直取全年，单季还原（缺季报时半年口径退化）。"""
+        return _annual_values(index) if annual else _quarter_values(index)
 
     primary_index = {key: _index_values(reports, key) for key, _, _, _, _ in PRIMARY_FIELDS}
     primary_values = {}
     for key, _, _, _, is_flow in PRIMARY_FIELDS:
         index = primary_index[key]
-        primary_values[key] = transform(index) if is_flow else _point_values(index, annual)
+        if not is_flow:
+            primary_values[key] = _point_values(index, annual)
+        elif annual:
+            primary_values[key] = _annual_values(index)
+        else:
+            primary_values[key] = _quarter_values(index)
     labels = []
     for values in primary_values.values():
         for label in values:
@@ -332,15 +400,20 @@ def build_dashboard(
             "items": results,
         }
 
+    # 只保留最终 labels 里的口径标注（退化期若整行为空已被过滤）
+    caliber = {label: period_caliber[label] for label in labels if label in period_caliber}
+    notes = [
+        "单季模式：Q2=半年报-Q1，Q3=三季报-半年报，Q4=年报-三季报；比率类指标按披露值直接展示。",
+        "早年仅披露半年报的年份按半年口径退化展示（上半年累计 / 全年−上半年），已在图表标注，非单季值。",
+        "周转率分母取期初期末平均；单季周转率按 ×4 简单年化，年报模式为全年口径。",
+        "带息债务按短期借款+长期借款近似；营运资金=流动资产-流动负债。",
+    ]
     return {
         "frequency": "annual" if annual else "quarter",
         "labels": labels,
         "primary": primary,
         "statements": statements,
         "ratios": ratios,
-        "notes": [
-            "单季模式：Q2=半年报-Q1，Q3=三季报-半年报，Q4=年报-三季报；比率类指标按披露值直接展示。",
-            "周转率分母取期初期末平均；单季周转率按 ×4 简单年化，年报模式为全年口径。",
-            "带息债务按短期借款+长期借款近似；营运资金=流动资产-流动负债。",
-        ],
+        "period_caliber": caliber,
+        "notes": notes,
     }
